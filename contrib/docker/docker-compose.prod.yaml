@@ -28,6 +28,35 @@ services:
       - ${DATA_DIR}/letsencrypt/:/letsencrypt/
     restart: ${RESTART_POLICY}
 
+  # OAuth Authentication Gateway Service
+  oauth-guard:
+    image: node:18-alpine
+    container_name: oauth-guard
+    working_dir: /app
+    volumes:
+      - ./oauth-gateway:/app
+    environment:
+      - NODE_ENV=production
+      - PORT=3002
+      - SESSION_SECRET=${SESSION_SECRET}
+      - API_BASE_URL=${OPENID_CLIENT_ISSUER}
+      - CLIENT_ID=${OPENID_CLIENT_ID}
+      - CLIENT_SECRET=${OPENID_CLIENT_SECRET}
+      - DOMAIN=${DOMAIN}
+    command: sh -c "npm install && node server.js"
+    restart: ${RESTART_POLICY}
+    networks:
+      - internal
+    labels:
+      traefik.enable: "true"
+      
+      # Auth routes (no authentication required for these)
+      traefik.http.routers.oauth-guard.rule: "Host(`${DOMAIN}`) && (PathPrefix(`/auth`) || PathPrefix(`/oauth`) || PathPrefix(`/api/current-user`))"
+      traefik.http.routers.oauth-guard.entryPoints: "websecure"
+      traefik.http.routers.oauth-guard.tls: "true"
+      traefik.http.routers.oauth-guard.tls.certresolver: "myresolver"
+      traefik.http.services.oauth-guard.loadbalancer.server.port: "3002"
+
   play:
     image: thecodingmachine/workadventure-play:${VERSION}
     environment:
@@ -125,9 +154,16 @@ services:
       - MAX_DISPLAYED_VIDEOS
     labels:
       traefik.enable: "true"
-
+      
+      # Authentication middleware
+      traefik.http.middlewares.auth-guard.forwardauth.address: "http://oauth-guard:3002/auth/verify"
+      traefik.http.middlewares.auth-guard.forwardauth.authResponseHeaders: "X-User-ID,X-User-Email,X-User-Name,X-User-Photo"
+      traefik.http.middlewares.auth-guard.forwardauth.trustForwardHeader: "true"
+      
+      # Apply auth middleware to play routes
       traefik.http.routers.play.rule: "Host(`${DOMAIN}`) && PathPrefix(`/`)"
       traefik.http.routers.play.entryPoints: "web"
+      traefik.http.routers.play.middlewares: "auth-guard@docker"
       traefik.http.routers.play.service: play
       traefik.http.services.play.loadbalancer.server.port: "3000"
 
@@ -135,10 +171,12 @@ services:
       traefik.http.routers.play-ssl.entryPoints: "websecure"
       traefik.http.routers.play-ssl.tls: "true"
       traefik.http.routers.play-ssl.tls.certresolver: "myresolver"
+      traefik.http.routers.play-ssl.middlewares: "auth-guard@docker"
       traefik.http.routers.play-ssl.service: "play"
 
       traefik.http.routers.play-ws.rule: "Host(`${DOMAIN}`) && PathPrefix(`/ws/`)"
       traefik.http.routers.play-ws.entryPoints: "web"
+      traefik.http.routers.play-ws.middlewares: "auth-guard@docker"
       traefik.http.routers.play-ws.service: play-ws
       traefik.http.services.play-ws.loadbalancer.server.port: "3001"
 
@@ -146,6 +184,7 @@ services:
       traefik.http.routers.play-ws-ssl.entryPoints: "websecure"
       traefik.http.routers.play-ws-ssl.tls: "true"
       traefik.http.routers.play-ws-ssl.tls.certresolver: "myresolver"
+      traefik.http.routers.play-ws-ssl.middlewares: "auth-guard@docker"
       traefik.http.routers.play-ws-ssl.service: "play-ws"
 
       traefik.http.routers.room-api.rule: "Host(`${DOMAIN}`)"
@@ -156,6 +195,8 @@ services:
       traefik.http.routers.room-api.tls: "true"
       traefik.http.routers.room-api.tls.certresolver: "myresolver"
     restart: ${RESTART_POLICY}
+    networks:
+      - internal
 
   back:
     image: thecodingmachine/workadventure-back:${VERSION}
@@ -213,6 +254,8 @@ services:
       traefik.http.routers.back-ssl.tls: "true"
       traefik.http.routers.back-ssl.tls.certresolver: "myresolver"
     restart: ${RESTART_POLICY}
+    networks:
+      - internal
 
   uploader:
     image: thecodingmachine/workadventure-uploader:${VERSION}
@@ -246,6 +289,8 @@ services:
       traefik.http.routers.uploader-ssl.tls: "true"
       traefik.http.routers.uploader-ssl.tls.certresolver: "myresolver"
     restart: ${RESTART_POLICY}
+    networks:
+      - internal
 
   icon:
     image: matthiasluedtke/iconserver:v3.21.0
@@ -272,12 +317,16 @@ services:
       traefik.http.routers.lettericons-ssl.tls: "true"
       traefik.http.routers.lettericons-ssl.tls.certresolver: "myresolver"
     restart: ${RESTART_POLICY}
+    networks:
+      - internal
 
   redis:
     image: redis:6
     volumes:
       - redisdata:/data
     restart: ${RESTART_POLICY}
+    networks:
+      - internal
 
   map-storage:
     image: thecodingmachine/workadventure-map-storage:${VERSION}
@@ -317,6 +366,12 @@ services:
       traefik.http.routers.map-storage-ssl.tls: "true"
       traefik.http.routers.map-storage-ssl.tls.certresolver: "myresolver"
     restart: ${RESTART_POLICY}
+    networks:
+      - internal
+
+networks:
+  internal:
+    driver: bridge
 
 volumes:
   redisdata:
