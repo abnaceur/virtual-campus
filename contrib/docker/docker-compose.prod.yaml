@@ -29,11 +29,12 @@ services:
     image: node:18-alpine
     container_name: oauth-guard
     working_dir: /app
+
     volumes:
       - ./oauth-gateway:/app
+
     environment:
       - NODE_ENV=production
-      - ENV=production
       - PORT=3002
       - SESSION_SECRET=${SESSION_SECRET}
       - OAUTH_CLIENT_ID=${OPENID_CLIENT_ID}
@@ -42,24 +43,41 @@ services:
       - OAUTH_TOKEN_URL=https://api.1122.ae/v1/oauth/token
       - OAUTH_USERINFO_URL=https://api.1122.ae/v1/oauth/userinfo
       - OAUTH_REDIRECT_URI=https://play.1122.ae/oauth/callback
-      - OAUTH_SCOPES=openid email profile read write
       - DOMAIN=play.1122.ae
       - SESSION_DOMAIN=.1122.ae
       - SESSION_SECURE=true
+
     command: sh -c "npm install && node server.js"
-    restart: unless-stopped
+
     networks:
       - internal
-    labels:
-      traefik.enable: "true"
-      traefik.http.routers.oauth-guard.rule: "Host(`play.1122.ae`) && (PathPrefix(`/auth`) || PathPrefix(`/oauth`) || PathPrefix(`/api/current-user`) || PathPrefix(`/health`) || PathPrefix(`/debug`))"
-      traefik.http.routers.oauth-guard.entryPoints: "websecure"
-      traefik.http.routers.oauth-guard.tls: "true"
-      traefik.http.routers.oauth-guard.tls.certresolver: "myresolver"
-      traefik.http.services.oauth-guard.loadbalancer.server.port: "3002"
+      - web
 
+    restart: unless-stopped
+
+    labels:
+      - traefik.enable=true
+
+      # 🔓 PUBLIC FILES (NO AUTH)
+      - traefik.http.routers.oauth-public.rule=Host(`play.1122.ae`) && PathPrefix(`/public`)
+      - traefik.http.routers.oauth-public.entrypoints=websecure
+      - traefik.http.routers.oauth-public.tls.certresolver=letsencrypt
+      - traefik.http.routers.oauth-public.priority=100
+      - traefik.http.routers.oauth-public.service=oauth-guard
+
+      # 🔐 AUTH / LOGIN ROUTES
+      - traefik.http.routers.oauth.rule=Host(`play.1122.ae`) && (PathPrefix(`/auth`) || PathPrefix(`/oauth`) || PathPrefix(`/api`))
+      - traefik.http.routers.oauth.entrypoints=websecure
+      - traefik.http.routers.oauth.tls.certresolver=letsencrypt
+      - traefik.http.routers.oauth.priority=50
+      - traefik.http.routers.oauth.service=oauth-guard
+
+      # Service port
+      - traefik.http.services.oauth-guard.loadbalancer.server.port=3002
+  
   play:
     image: thecodingmachine/workadventure-play:v1.25.1
+
     environment:
       - SECRET_KEY=${SECRET_KEY}
       - API_URL=back:50051
@@ -79,60 +97,43 @@ services:
 
     networks:
       - internal
-
-    labels:
-      traefik.enable: "true"
-
-      # 🔐 AUTH MIDDLEWARE
-      traefik.http.middlewares.auth-guard.forwardauth.address: "http://oauth-guard:3002/auth/verify"
-      traefik.http.middlewares.auth-guard.forwardauth.authResponseHeaders: "X-User-ID,X-User-Email,X-User-Name,X-User-Photo"
-      traefik.http.middlewares.auth-guard.forwardauth.trustForwardHeader: "true"
-
-      # 🌐 MAIN APP (HTTP → HTTPS redirect handled by Traefik global config)
-      traefik.http.routers.play.rule: "Host(`${DOMAIN}`) && PathPrefix(`/`)"
-      traefik.http.routers.play.entryPoints: "web"
-      traefik.http.routers.play.middlewares: "auth-guard@docker"
-      traefik.http.routers.play.service: play
-      traefik.http.services.play.loadbalancer.server.port: "3000"
-
-      # 🔒 HTTPS
-      traefik.http.routers.play-ssl.rule: "Host(`${DOMAIN}`) && PathPrefix(`/`)"
-      traefik.http.routers.play-ssl.entryPoints: "websecure"
-      traefik.http.routers.play-ssl.tls: "true"
-      traefik.http.routers.play-ssl.tls.certresolver: "myresolver"
-      traefik.http.routers.play-ssl.middlewares: "auth-guard@docker"
-      traefik.http.routers.play-ssl.service: "play"
-
-      # 🔌 WEBSOCKET
-      traefik.http.routers.play-ws.rule: "Host(`${DOMAIN}`) && PathPrefix(`/ws/`)"
-      traefik.http.routers.play-ws.entryPoints: "web"
-      traefik.http.routers.play-ws.middlewares: "auth-guard@docker"
-      traefik.http.routers.play-ws.service: play-ws
-      traefik.http.services.play-ws.loadbalancer.server.port: "3001"
-
-      traefik.http.routers.play-ws-ssl.rule: "Host(`${DOMAIN}`) && PathPrefix(`/ws/`)"
-      traefik.http.routers.play-ws-ssl.entryPoints: "websecure"
-      traefik.http.routers.play-ws-ssl.tls: "true"
-      traefik.http.routers.play-ws-ssl.tls.certresolver: "myresolver"
-      traefik.http.routers.play-ws-ssl.middlewares: "auth-guard@docker"
-      traefik.http.routers.play-ws-ssl.service: "play-ws"
-
-      # ⚡ GRPC
-      traefik.http.routers.room-api.rule: "Host(`${DOMAIN}`)"
-      traefik.http.routers.room-api.entryPoints: "grpc"
-      traefik.http.routers.room-api.service: "room-api"
-      traefik.http.services.room-api.loadbalancer.server.port: "50051"
-      traefik.http.services.room-api.loadbalancer.server.scheme: "h2c"
-      traefik.http.routers.room-api.tls: "true"
-      traefik.http.routers.room-api.tls.certresolver: "myresolver"
+      - web
 
     restart: unless-stopped
+
     depends_on:
       - back
       - redis
       - map-storage
       - oauth-guard
-  
+
+    labels:
+      - traefik.enable=true
+
+      # 🔐 AUTH MIDDLEWARE
+      - traefik.http.middlewares.auth-guard.forwardauth.address=http://oauth-guard:3002/auth/verify
+      - traefik.http.middlewares.auth-guard.forwardauth.trustForwardHeader=true
+      - traefik.http.middlewares.auth-guard.forwardauth.authResponseHeaders=X-User-ID,X-User-Email,X-User-Name,X-User-Photo
+
+      # 🌐 MAIN APP (LOW PRIORITY)
+      - traefik.http.routers.play.rule=Host(`play.1122.ae`) && PathPrefix(`/`)
+      - traefik.http.routers.play.entrypoints=websecure
+      - traefik.http.routers.play.tls.certresolver=letsencrypt
+      - traefik.http.routers.play.priority=1
+      - traefik.http.routers.play.middlewares=auth-guard@docker
+      - traefik.http.routers.play.service=play
+
+      - traefik.http.services.play.loadbalancer.server.port=3000
+
+      # 🔌 WEBSOCKET
+      - traefik.http.routers.play-ws.rule=Host(`play.1122.ae`) && PathPrefix(`/ws/`)
+      - traefik.http.routers.play-ws.entrypoints=websecure
+      - traefik.http.routers.play-ws.tls.certresolver=letsencrypt
+      - traefik.http.routers.play-ws.priority=1
+      - traefik.http.routers.play-ws.middlewares=auth-guard@docker
+      - traefik.http.routers.play-ws.service=play-ws
+
+      - traefik.http.services.play-ws.loadbalancer.server.port=3001
   back:
     image: thecodingmachine/workadventure-back:v1.25.1
     environment:
@@ -192,6 +193,8 @@ services:
 networks:
   internal:
     driver: bridge
+  web:
+    external: true
 
 volumes:
   redisdata:

@@ -114,43 +114,69 @@ function generateState() {
 }
 
 // Authentication verification endpoint for Traefik/Play
-// Authentication verification endpoint for Traefik/Play
+
 app.get('/auth/verify', (req, res) => {
+    const path =
+        req.headers['x-forwarded-uri'] ||
+        req.headers['x-original-uri'] ||
+        req.path ||
+        '/';
+
+    // 🔓 PUBLIC / NO-AUTH PATHS (STRICT & SAFE)
+    const publicMatchers = [
+        /^\/public\//,
+        /^\/uploads\//,
+        /^\/favicon/,
+        /^\/auth\/login-page$/,
+        /^\/health$/,
+        /^\/debug/
+    ];
+
+    const isPublic = publicMatchers.some((regex) => regex.test(path));
+
+    if (isPublic) {
+        console.log('🔓 Public route bypass:', path);
+        return res.status(200).send('OK');
+    }
+
     const isAuthenticated = !!req.session?.access_token;
     const userData = req.session?.user_data;
-    
+
     const acceptHeader = req.headers.accept || '';
     const isHtmlRequest = acceptHeader.includes('text/html');
-    
-    console.log('Auth verification check:', {
+
+    console.log('🔐 Auth verification check:', {
+        path,
         isAuthenticated,
         userId: userData?.sub,
         sessionId: req.sessionID,
-        isHtmlRequest: isHtmlRequest,
+        isHtmlRequest,
         hasSession: !!req.session
     });
-    
+
+    // ❌ NOT AUTHENTICATED
     if (!isAuthenticated) {
         if (isHtmlRequest) {
-            const originalUrl = req.headers['x-forwarded-uri'] || req.headers['x-original-uri'] || '/';
-            const loginUrl = `https://${PUBLIC_DOMAIN}/auth/login-page?redirect=${encodeURIComponent(originalUrl)}`;
-            console.log('Browser request - redirecting to:', loginUrl);
+            const loginUrl = `https://${PUBLIC_DOMAIN}/auth/login-page?redirect=${encodeURIComponent(path)}`;
+            console.log('➡️ Redirecting to login:', loginUrl);
             return res.redirect(loginUrl);
         }
+
         return res.status(401).json({
             authenticated: false,
             message: 'Not authenticated'
         });
     }
-    
-    // Set headers for downstream services
+
+    // ✅ AUTHENTICATED → forward identity headers
     res.setHeader('X-User-ID', userData.sub || userData.user_id);
     res.setHeader('X-User-Email', userData.email);
-    res.setHeader('X-User-Name', userData.name || `${userData.first_name} ${userData.last_name}`);
+    res.setHeader(
+        'X-User-Name',
+        userData.name || `${userData.first_name} ${userData.last_name}`
+    );
     res.setHeader('X-User-Photo', userData.photo_url || '');
-    
-    // IMPORTANT: Do NOT redirect when authenticated - just return 200
-    // Let Traefik pass the request through to the play service
+
     return res.status(200).json({
         authenticated: true,
         user: {
