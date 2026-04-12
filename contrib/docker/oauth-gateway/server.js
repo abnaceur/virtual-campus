@@ -200,6 +200,8 @@ app.get('/auth/login', (req, res) => {
 });
 
 // Login page HTML
+// Login page HTML - Updated with logo and background image
+// Login page HTML - Fixed with proper styling and image paths
 app.get('/auth/login-page', (req, res) => {
     const redirectUrl = req.query.redirect || '/';
     
@@ -208,68 +210,244 @@ app.get('/auth/login-page', (req, res) => {
         <html>
         <head>
             <title>Login Required | Virtual Campus</title>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
             <style>
-                * { margin: 0; padding: 0; box-sizing: border-box; }
+                * {
+                    margin: 0;
+                    padding: 0;
+                    box-sizing: border-box;
+                }
+                
                 body {
-                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
                     min-height: 100vh;
-                    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
                     display: flex;
                     align-items: center;
                     justify-content: center;
+                    position: relative;
+                    padding: 20px;
                 }
+                
+                /* Fallback background if image doesn't load */
+                body::before {
+                    content: '';
+                    position: fixed;
+                    top: 0;
+                    left: 0;
+                    right: 0;
+                    bottom: 0;
+                    background: rgba(0, 0, 0, 0.6);
+                    z-index: 1;
+                }
+                
+                /* Try to load background image */
+                body {
+                    background-image: url('/public/bg.png');
+                    background-size: cover;
+                    background-position: center;
+                    background-attachment: fixed;
+                    background-repeat: no-repeat;
+                }
+                
                 .glass-container {
+                    position: relative;
+                    z-index: 2;
+                    width: 100%;
                     max-width: 450px;
-                    width: 90%;
+                    margin: 0 auto;
+                    animation: fadeInUp 0.6s ease-out;
                 }
+                
+                @keyframes fadeInUp {
+                    from {
+                        opacity: 0;
+                        transform: translateY(30px);
+                    }
+                    to {
+                        opacity: 1;
+                        transform: translateY(0);
+                    }
+                }
+                
                 .glass-form {
-                    background: rgba(255, 255, 255, 0.95);
-                    border-radius: 24px;
-                    padding: 50px 40px;
+                    background: rgba(255, 255, 255, 0.08);
+                    backdrop-filter: blur(12px);
+                    border-radius: 28px;
+                    padding: 45px 35px;
                     text-align: center;
-                    box-shadow: 0 25px 45px rgba(0,0,0,0.2);
+                    box-shadow: 0 25px 50px rgba(0, 0, 0, 0.3);
+                    border: 1px solid rgba(255, 255, 255, 0.15);
+                    transition: transform 0.3s ease, box-shadow 0.3s ease;
                 }
-                .logo {
-                    width: 120px;
-                    margin-bottom: 25px;
+                
+                .glass-form:hover {
+                    transform: translateY(-5px);
+                    box-shadow: 0 30px 60px rgba(0, 0, 0, 0.4);
                 }
-                h2 {
-                    font-size: 32px;
-                    font-weight: 700;
-                    margin-bottom: 15px;
-                    color: #2d3748;
-                }
-                p {
-                    color: #718096;
+                
+                .logo-container {
                     margin-bottom: 30px;
+                    display: flex;
+                    justify-content: center;
+                    align-items: center;
                 }
-                .btn-login {
+                
+                .logo {
+                    width: 100px;
+                    height: 100px;
+                    object-fit: contain;
+                    filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.3));
+                    transition: transform 0.3s ease;
+                }
+                
+                .logo:hover {
+                    transform: scale(1.05);
+                }
+                
+                .welcome-title {
+                    font-size: 32px;
+                    font-weight: 800;
+                    margin-bottom: 15px;
+                    background: linear-gradient(135deg, #ffffff, #a8b5e6);
+                    -webkit-background-clip: text;
+                    background-clip: text;
+                    color: transparent;
+                    letter-spacing: -0.5px;
+                }
+                
+                .campus-subtitle {
+                    color: rgba(255, 255, 255, 0.85);
+                    font-size: 15px;
+                    margin-bottom: 35px;
+                    font-weight: 400;
+                    line-height: 1.6;
+                }
+                
+                .glass-button {
                     display: inline-block;
                     width: 100%;
-                    padding: 16px;
+                    padding: 14px 28px;
                     background: linear-gradient(135deg, #667eea, #764ba2);
                     color: white;
                     text-decoration: none;
                     border-radius: 50px;
                     font-weight: 600;
-                    font-size: 18px;
+                    font-size: 16px;
                     transition: all 0.3s ease;
+                    border: none;
+                    cursor: pointer;
+                    position: relative;
+                    overflow: hidden;
+                    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
                 }
-                .btn-login:hover {
+                
+                .glass-button::before {
+                    content: '';
+                    position: absolute;
+                    top: 0;
+                    left: -100%;
+                    width: 100%;
+                    height: 100%;
+                    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3), transparent);
+                    transition: left 0.5s ease;
+                }
+                
+                .glass-button:hover::before {
+                    left: 100%;
+                }
+                
+                .glass-button:hover {
                     transform: translateY(-2px);
-                    box-shadow: 0 8px 25px rgba(102,126,234,0.4);
+                    box-shadow: 0 8px 25px rgba(102, 126, 234, 0.5);
+                }
+                
+                .glass-button:active {
+                    transform: translateY(0);
+                }
+                
+                .button-icon {
+                    margin-right: 10px;
+                    font-size: 18px;
+                    vertical-align: middle;
+                }
+                
+                .footer-note {
+                    margin-top: 25px;
+                    color: rgba(255, 255, 255, 0.5);
+                    font-size: 11px;
+                    text-align: center;
+                }
+                
+                .env-badge {
+                    position: fixed;
+                    bottom: 20px;
+                    right: 20px;
+                    padding: 6px 12px;
+                    background: rgba(0, 0, 0, 0.6);
+                    backdrop-filter: blur(5px);
+                    border-radius: 20px;
+                    color: white;
+                    font-size: 11px;
+                    font-weight: 600;
+                    z-index: 3;
+                    letter-spacing: 0.5px;
+                }
+                
+                @media (max-width: 480px) {
+                    .glass-form {
+                        padding: 35px 25px;
+                    }
+                    
+                    .welcome-title {
+                        font-size: 26px;
+                    }
+                    
+                    .campus-subtitle {
+                        font-size: 13px;
+                        margin-bottom: 30px;
+                    }
+                    
+                    .glass-button {
+                        padding: 12px 24px;
+                        font-size: 15px;
+                    }
+                    
+                    .logo {
+                        width: 70px;
+                        height: 70px;
+                    }
                 }
             </style>
         </head>
         <body>
             <div class="glass-container">
                 <div class="glass-form">
-                    <img src="/public/1122-logo.png" alt="1122" class="logo" onerror="this.style.display='none'">
-                    <h2>🎓 Virtual Campus</h2>
-                    <p>Please sign in to access the platform</p>
-                    <a href="https://${PUBLIC_DOMAIN}/auth/login?redirect=${encodeURIComponent(redirectUrl)}" class="btn-login">
-                        🔑 Login with 1122
+                    <div class="logo-container">
+                        <img src="/public/1122-logo.png" alt="1122" class="logo" 
+                             onerror="this.onerror=null; this.parentElement.innerHTML='<div style=\\'font-size: 60px;\\'>🎓</div>';">
+                    </div>
+                    
+                    <h1 class="welcome-title">
+                        Welcome to Virtual Campus
+                    </h1>
+                    
+                    <p class="campus-subtitle">
+                        Access your learning resources, collaborate with peers, and track your progress
+                    </p>
+                    
+                    <a href="https://${PUBLIC_DOMAIN}/auth/login?redirect=${encodeURIComponent(redirectUrl)}" class="glass-button">
+                        <span class="button-icon">🔑</span>
+                        Login with 1122
                     </a>
+                </div>
+                
+                <div class="footer-note">
+                    Secure OAuth 2.0 Authentication • PKCE Protected
+                </div>
+                <div class="env-badge">
+                    🔒 SECURE CONNECTION
                 </div>
             </div>
         </body>
