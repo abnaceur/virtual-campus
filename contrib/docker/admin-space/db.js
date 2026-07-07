@@ -106,9 +106,22 @@ function getOAuthConfig({ includeSecrets = false } = {}) {
 function exportOAuthConfig() {
   const config = getOAuthConfig({ includeSecrets: true });
   if (!config) return;
-  const temporary = `${RUNTIME_CONFIG_PATH}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify(config, null, 2), { mode: 0o600 });
-  fs.renameSync(temporary, RUNTIME_CONFIG_PATH);
+  const temporary = `${RUNTIME_CONFIG_PATH}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  let fileDescriptor;
+  try {
+    fileDescriptor = fs.openSync(temporary, "wx", 0o600);
+    fs.writeFileSync(fileDescriptor, JSON.stringify(config, null, 2));
+    fs.fsyncSync(fileDescriptor);
+    fs.closeSync(fileDescriptor);
+    fileDescriptor = undefined;
+    fs.renameSync(temporary, RUNTIME_CONFIG_PATH);
+    const directoryDescriptor = fs.openSync(path.dirname(RUNTIME_CONFIG_PATH), "r");
+    try { fs.fsyncSync(directoryDescriptor); } finally { fs.closeSync(directoryDescriptor); }
+  } catch (error) {
+    if (fileDescriptor !== undefined) fs.closeSync(fileDescriptor);
+    try { fs.unlinkSync(temporary); } catch (cleanupError) { if (cleanupError.code !== "ENOENT") throw cleanupError; }
+    throw error;
+  }
 }
 
 module.exports = { db, encrypt, decrypt, audit, getOAuthConfig, exportOAuthConfig, DB_PATH, RUNTIME_CONFIG_PATH };

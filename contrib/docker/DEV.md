@@ -88,7 +88,7 @@ The Admin Space has its own local authentication and never redirects administrat
 
 The account must set a new password on first login.
 
-Campus user authentication is separate. OAuth is disabled initially, so the public campus displays a branded login-disabled page. Sign in to the Admin Space, open **Intranet OAuth**, enter the client created in 1122 Gateway, and enable it. The guard reads the generated runtime configuration and falls back to environment variables for production compatibility. Restart `oauth-guard` only when changing its session secret.
+Campus user authentication is separate. OAuth is disabled initially, so the public campus displays a branded login-disabled page. Sign in to the Admin Space, open **Intranet OAuth**, enter the client created in 1122 Gateway, and enable it. The guard reads the generated runtime configuration on every request and falls back to environment variables only for missing values. No restart is required after an Admin save; changing the session secret invalidates existing campus sessions.
 
 Successful Intranet logins create or update the user's campus profile. A blocked or inactive campus user cannot enter the campus.
 

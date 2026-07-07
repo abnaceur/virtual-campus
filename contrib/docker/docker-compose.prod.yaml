@@ -78,6 +78,9 @@ services:
       - ./oauth-gateway:/app
       - oauth-runtime:/runtime:ro
 
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
     environment:
       - NODE_ENV=production
       - PORT=3002

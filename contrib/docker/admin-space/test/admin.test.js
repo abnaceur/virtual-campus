@@ -38,6 +38,8 @@ test("secret encryption round-trips and runtime OAuth export masks nothing neede
   assert.equal(runtime.environment_preset, "custom");
   assert.equal(runtime.token_endpoint_auth_method, "client_secret_post");
   assert.ok(runtime.session_secret);
+  assert.equal(fs.statSync(process.env.OAUTH_RUNTIME_CONFIG).mode & 0o777, 0o600);
+  assert.equal(fs.readdirSync(directory).some((name) => name.endsWith(".tmp")), false);
 });
 
 test("oauth seeder derives the redirect URI from the active domain", () => {
@@ -76,5 +78,67 @@ test("seeded admin signs in locally and is forced to replace the temporary passw
     const protectedResponse = await fetch(`${base}/`, { redirect: "manual", headers: { cookie: authenticatedCookie } });
     assert.equal(protectedResponse.status, 302);
     assert.equal(protectedResponse.headers.get("location"), "/change-password");
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
+test("OAuth save preserves a blank secret and blocks a client ID change without a new secret", async () => {
+  db.prepare("UPDATE admin_users SET must_change_password=0 WHERE email=?").run("abdeljalil@1122.academy");
+  db.prepare("UPDATE oauth_client_config SET enabled=1, client_id=?, client_secret_encrypted=? WHERE id=1")
+    .run("existing-client", encrypt("existing-secret"));
+  exportOAuthConfig();
+  const app = require("../server");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const login = await fetch(`${base}/login`);
+    const loginHtml = await login.text();
+    const loginToken = loginHtml.match(/name="_csrf" value="([^"]+)"/)[1];
+    const anonymousCookie = login.headers.get("set-cookie").split(";")[0];
+    const authenticated = await fetch(`${base}/login`, {
+      method: "POST", redirect: "manual", headers: { cookie: anonymousCookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ _csrf: loginToken, email: "abdeljalil@1122.academy", password: "changeme_pasword", next: "/" })
+    });
+    const cookie = authenticated.headers.get("set-cookie").split(";")[0];
+    const oauthPage = await fetch(`${base}/oauth`, { headers: { cookie } });
+    const oauthHtml = await oauthPage.text();
+    assert.match(oauthHtml, /Stored — leave blank to keep/);
+    assert.match(oauthHtml, /Changing the Client ID requires the matching new client secret/);
+    const csrfToken = oauthHtml.match(/name="_csrf" value="([^"]+)"/)[1];
+    const form = (clientId) => new URLSearchParams({
+      _csrf: csrfToken,
+      enabled: "on",
+      environment_preset: "custom",
+      client_id: clientId,
+      client_secret: "",
+      token_endpoint_auth_method: "client_secret_post",
+      authorization_url: "https://provider.example.test/oauth/authorize",
+      token_url: "https://provider.example.test/oauth/token",
+      user_info_url: "https://provider.example.test/oauth/userinfo",
+      redirect_uri: "https://play.example.test/oauth/callback",
+      scopes: "openid profile email",
+      public_domain: "play.example.test",
+      session_domain: ".example.test",
+      session_secure: "on",
+      session_secret: "",
+      login_page_title: "1122 Virtual Campus",
+      login_button_label: "Login with 1122 Intranet"
+    });
+    const preserved = await fetch(`${base}/oauth`, {
+      method: "POST", redirect: "manual", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: form("existing-client")
+    });
+    assert.equal(preserved.status, 302);
+    let runtime = JSON.parse(fs.readFileSync(process.env.OAUTH_RUNTIME_CONFIG, "utf8"));
+    assert.equal(runtime.has_client_secret, true);
+    assert.equal(runtime.client_secret, "existing-secret");
+
+    const blocked = await fetch(`${base}/oauth`, {
+      method: "POST", redirect: "manual", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: form("different-client")
+    });
+    assert.equal(blocked.status, 302);
+    assert.equal(db.prepare("SELECT client_id FROM oauth_client_config WHERE id=1").get().client_id, "existing-client");
+    runtime = JSON.parse(fs.readFileSync(process.env.OAUTH_RUNTIME_CONFIG, "utf8"));
+    assert.equal(runtime.client_id, "existing-client");
+    assert.equal(runtime.client_secret, "existing-secret");
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });

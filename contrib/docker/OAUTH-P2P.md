@@ -9,6 +9,8 @@ The campus `oauth-guard` is an OAuth 2.0 authorization-code client with S256 PKC
 3. Sign in to `https://admin.1122.localhost/oauth`, select **Local host gateway**, paste the seeded client ID and secret, enable OAuth, and save.
 4. Open `https://play.1122.localhost`. A successful login returns to `/oauth/callback`, creates the campus session, and lets Traefik's forward-auth middleware admit the Play request.
 
+Saving publishes `/runtime/oauth-config.json` atomically through the shared `oauth-runtime` volume. `oauth-guard` reads the file on every request, so OAuth and session-cookie configuration changes do not require a restart or Compose recreation. A login already in progress is rejected with `OAuth configuration changed during login. Please start again.` when its client, redirect URI, authorization URL, token URL, or scopes changed.
+
 The local preset uses:
 
 | Setting | Value |
@@ -51,7 +53,16 @@ Use a production-only OAuth client; do not add local and production callbacks to
 | Redirect URI | `https://play.1122.ae/oauth/callback` |
 | Public/session domains | `play.1122.ae` / `.1122.ae` |
 
-Use a unique `SESSION_SECRET`, `ADMIN_SESSION_SECRET`, `ADMIN_ENCRYPTION_KEY`, and `ADMIN_INTERNAL_TOKEN`. Restart `oauth-guard` after changing the session secret or cookie settings because the session middleware initializes those values at process start.
+Use a unique `SESSION_SECRET`, `ADMIN_SESSION_SECRET`, `ADMIN_ENCRYPTION_KEY`, and `ADMIN_INTERNAL_TOKEN`. Admin-managed session secret and cookie settings are reloaded from the runtime file; changing the session secret intentionally invalidates existing campus session cookies.
+
+## Manual verification after an Admin save
+
+1. Save the enabled OAuth configuration in `https://admin.1122.localhost/oauth`. When changing the Client ID, also enter the matching new client secret.
+2. Confirm the shared runtime file changed without printing secrets: `docker compose -f contrib/docker/docker-compose.dev.yaml exec oauth-guard node -e 'const c=require("/runtime/oauth-config.json"); console.log({enabled:c.enabled,client_id:c.client_id,token_endpoint_auth_method:c.token_endpoint_auth_method,authorization_url:c.authorization_url,token_url:c.token_url,user_info_url:c.user_info_url,redirect_uri:c.redirect_uri,scopes:c.scopes,has_client_secret:c.has_client_secret})'`.
+3. Open `https://play.1122.localhost/auth/login-page`, start login, and inspect the provider authorization request. Its `client_id` and `redirect_uri` must match the saved values.
+4. Approve consent in the P2P gateway.
+5. Inspect `oauth-guard` logs and the P2P token request. The token exchange must use the same `client_id` and `redirect_uri`, the saved token URL, and the selected token authentication method.
+6. Confirm the browser returns through `/oauth/callback` and is redirected into Virtual Campus. Repeat immediately after another Admin save to verify that no restart or recreation is needed.
 
 ## Troubleshooting
 
@@ -59,6 +70,7 @@ Use a unique `SESSION_SECRET`, `ADMIN_SESSION_SECRET`, `ADMIN_ENCRYPTION_KEY`, a
 | --- | --- |
 | `unexpected callback error` | Read `oauth-guard` logs for the stage name. Network, non-2xx, missing claim, admin sync, and session-save failures are logged separately. |
 | State mismatch or expired request | Restart login. State and its PKCE verifier live for 10 minutes in the `oauth-guard` process; restarts and another replica invalidate in-memory pending requests. |
+| OAuth configuration changed during login | Start login again. The pending PKCE state was deliberately invalidated because Admin published a different OAuth client configuration. |
 | `invalid redirect_uri` | The callback must exactly match one URI registered on the P2P OAuth client, including scheme, host, port, path, and trailing slash. |
 | Scopes not approved | Activate `openid`, `profile`, and `email`, then approve all three on the client. |
 | Token endpoint unreachable | From `oauth-guard`, use `host.docker.internal:3001` with the Linux `extra_hosts` mapping or attach both projects to the shared network and use `p2p-gateway:3000`. |

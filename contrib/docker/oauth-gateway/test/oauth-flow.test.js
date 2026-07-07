@@ -26,7 +26,7 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
       tokenRequest = { headers: req.headers, form: new URLSearchParams(await body(req)) };
       if (providerMode === "token-rejected") {
         res.writeHead(400, { "content-type": "application/json" });
-        return res.end(JSON.stringify({ error: "invalid_grant", access_token: "must-not-be-logged" }));
+        return res.end(JSON.stringify({ error: "invalid_grant", error_description: "authorization code client mismatch", access_token: "must-not-be-logged" }));
       }
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify({ access_token: "provider-access-token", token_type: "Bearer" }));
@@ -63,6 +63,9 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
   writeConfig();
   process.env.OAUTH_RUNTIME_CONFIG = configPath;
   process.env.NODE_ENV = "test";
+  process.env.OAUTH_CLIENT_ID = "stale-environment-client";
+  process.env.OAUTH_CLIENT_SECRET = "stale-environment-secret";
+  process.env.OAUTH_TOKEN_AUTH_METHOD = "client_secret_post";
   delete process.env.ADMIN_INTERNAL_URL;
   delete process.env.ADMIN_INTERNAL_TOKEN;
   const app = require("../server");
@@ -101,6 +104,19 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     assert.match(response.headers.get("location"), /\/auth\/login-page\?redirect=%2F/);
   });
 
+  await t.test("runtime config overrides environment config and refreshes on the next request", async () => {
+    const runtimeAuthorizeUrl = await startLogin();
+    assert.equal(runtimeAuthorizeUrl.searchParams.get("client_id"), "virtual-campus-client");
+    config.client_id = "updated-runtime-client";
+    config.client_secret = "updated-runtime-secret";
+    writeConfig();
+    const updatedAuthorizeUrl = await startLogin();
+    assert.equal(updatedAuthorizeUrl.searchParams.get("client_id"), "updated-runtime-client");
+    config.client_id = "virtual-campus-client";
+    config.client_secret = "virtual-campus-secret";
+    writeConfig();
+  });
+
   await t.test("login creates state-bound PKCE and strips token query parameters", async () => {
     config.authorization_url = `http://127.0.0.1:${providerPort}/v1/oauth/authorize?access_token=leak&refresh_token=leak&client_secret=leak&custom=kept`;
     writeConfig();
@@ -119,11 +135,13 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
   await t.test("callback exchanges a form body, calls userinfo with Bearer, saves a session, and authorizes Play", async () => {
     providerMode = "success";
     const authorizeUrl = await startLogin();
+    assert.equal(authorizeUrl.searchParams.get("client_id"), "virtual-campus-client");
     const response = await callback(authorizeUrl);
     assert.equal(response.status, 302);
     assert.equal(response.headers.get("location"), `${campusBase}/campus`);
     assert.match(tokenRequest.headers["content-type"], /^application\/x-www-form-urlencoded/);
     assert.equal(tokenRequest.form.get("grant_type"), "authorization_code");
+    assert.equal(tokenRequest.form.get("client_id"), "virtual-campus-client");
     assert.equal(tokenRequest.form.get("redirect_uri"), `${campusBase}/oauth/callback`);
     assert.ok(tokenRequest.form.get("code_verifier"));
     assert.equal(userinfoAuthorization, "Bearer provider-access-token");
@@ -132,6 +150,44 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     assert.equal(verify.status, 200);
     assert.equal(verify.headers.get("x-user-id"), "user-7");
     assert.equal(verify.headers.get("x-user-email"), "ada@example.test");
+  });
+
+  await t.test("callback rejects PKCE state created under a changed OAuth config", async () => {
+    const authorizeUrl = await startLogin();
+    const previousTokenRequest = tokenRequest;
+    config.client_id = "replacement-client";
+    config.client_secret = "replacement-secret";
+    writeConfig();
+    const response = await callback(authorizeUrl);
+    assert.equal(response.status, 302);
+    const errorUrl = new URL(response.headers.get("location"));
+    assert.equal(errorUrl.searchParams.get("error"), "OAuth configuration changed during login. Please start again.");
+    assert.equal(tokenRequest, previousTokenRequest);
+    config.client_id = "virtual-campus-client";
+    config.client_secret = "virtual-campus-secret";
+    writeConfig();
+  });
+
+  await t.test("client_secret_basic uses Basic authentication without a body secret", async () => {
+    config.token_endpoint_auth_method = "client_secret_basic";
+    writeConfig();
+    const authorizeUrl = await startLogin();
+    const response = await callback(authorizeUrl, "basic-code");
+    assert.equal(response.status, 302);
+    assert.equal(tokenRequest.headers.authorization, `Basic ${Buffer.from("virtual-campus-client:virtual-campus-secret").toString("base64")}`);
+    assert.equal(tokenRequest.form.has("client_id"), false);
+    assert.equal(tokenRequest.form.has("client_secret"), false);
+  });
+
+  await t.test("client_secret_post sends client credentials in the form body", async () => {
+    config.token_endpoint_auth_method = "client_secret_post";
+    writeConfig();
+    const authorizeUrl = await startLogin();
+    const response = await callback(authorizeUrl, "post-code");
+    assert.equal(response.status, 302);
+    assert.equal(tokenRequest.headers.authorization, undefined);
+    assert.equal(tokenRequest.form.get("client_id"), "virtual-campus-client");
+    assert.equal(tokenRequest.form.get("client_secret"), "virtual-campus-secret");
   });
 
   await t.test("missing and expired state fail with actionable diagnostics", async () => {
@@ -168,7 +224,13 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     const log = await captureErrors(async () => callback(authorizeUrl));
     assert.match(log, /token_endpoint_failed/);
     assert.doesNotMatch(log, /must-not-be-logged/);
-    assert.match(log, /\[REDACTED\]/);
+    assert.match(log, /invalid_grant/);
+    assert.match(log, /authorization code client mismatch/);
+    assert.match(log, /"status":400/);
+    assert.match(log, /"client_id":"virtual-campus-client"/);
+    assert.match(log, /"redirect_uri":/);
+    assert.match(log, /"token_url":/);
+    assert.match(log, /"token_endpoint_auth_method":"client_secret_post"/);
     providerMode = "success";
   });
 
