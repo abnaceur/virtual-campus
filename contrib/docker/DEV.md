@@ -10,11 +10,11 @@ Use [`docker-compose.prod.yaml`](./docker-compose.prod.yaml) only for deployment
 
 ## What this stack runs
 
-- Traefik at `http://traefik.1122.localhost`
+- Traefik at `https://traefik.1122.localhost`
 - Source-mounted `play`, `back`, `map-storage`, `uploader`, and `messages` services
 - Redis and icon service
 - A local `maps` host for `START_ROOM_URL=/_/global/maps.1122.localhost/starter/map.json`
-- Local Jitsi (`jitsi-web`, `prosody`, `jicofo`, `jvb`) exposed at `http://meet.1122.localhost`
+- Local Jitsi (`jitsi-web`, `prosody`, `jicofo`, `jvb`) exposed at `https://meet.1122.localhost`
 
 ## Start
 
@@ -28,6 +28,7 @@ The script will:
 
 - check that Docker is running
 - create `contrib/docker/.env.dev` from `contrib/docker/.env.dev.template` if needed
+- generate a local wildcard TLS certificate at `contrib/docker/certs/` if needed
 - validate the compose file
 - start the full local stack
 
@@ -61,20 +62,33 @@ Use this after base image changes or when you want all containers recreated:
 
 ## Local URLs
 
-- `http://play.1122.localhost`
-- `http://front.1122.localhost`
-- `http://api.1122.localhost`
-- `http://room-api.1122.localhost`
-- `http://map-storage.1122.localhost`
-- `http://uploader.1122.localhost`
-- `http://icon.1122.localhost`
-- `http://maps.1122.localhost`
-- `http://meet.1122.localhost`
-- `http://traefik.1122.localhost`
+- `https://play.1122.localhost`
+- `https://front.1122.localhost`
+- `https://api.1122.localhost`
+- `https://room-api.1122.localhost`
+- `https://map-storage.1122.localhost`
+- `https://uploader.1122.localhost`
+- `https://icon.1122.localhost`
+- `https://maps.1122.localhost`
+- `https://meet.1122.localhost`
+- `https://traefik.1122.localhost`
+
+Port `80` stays enabled only to redirect local HTTP requests to HTTPS.
 
 ## Authentication
 
 The local development stack does not include OAuth. `play.1122.localhost` is exposed directly through Traefik for local feature development.
+
+## Local HTTPS
+
+`./scripts/dev-up.sh` generates a self-signed wildcard certificate for `*.1122.localhost` at:
+
+- `contrib/docker/certs/dev-cert.pem`
+- `contrib/docker/certs/dev-key.pem`
+
+Traefik terminates TLS on port `443` and redirects port `80` to HTTPS.
+
+If you want the browser warning to disappear, import `contrib/docker/certs/dev-cert.pem` into your local trust store. Until then, CLI checks should use `curl -k` for the HTTPS endpoints.
 
 ## Local Jitsi
 
@@ -90,7 +104,7 @@ WorkAdventure is configured with:
 - `JITSI_URL=meet.1122.localhost`
 - `JITSI_PRIVATE_MODE=false`
 
-The HTTP UI is routed through Traefik at `http://meet.1122.localhost`.
+The HTTPS UI is routed through Traefik at `https://meet.1122.localhost`.
 
 The WebRTC media bridge still needs UDP on port `10000`, so `jvb` publishes `10000/udp` directly on the host.
 

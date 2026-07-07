@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_TEMPLATE="$ROOT_DIR/contrib/docker/.env.dev.template"
 ENV_FILE="$ROOT_DIR/contrib/docker/.env.dev"
 COMPOSE_FILE="$ROOT_DIR/contrib/docker/docker-compose.dev.yaml"
+CERT_SCRIPT="$ROOT_DIR/scripts/generate-dev-cert.sh"
 
 ensure_docker() {
   if ! docker info >/dev/null 2>&1; then
@@ -23,22 +24,26 @@ ensure_env_file() {
 print_urls() {
   cat <<'EOF'
 Local development URLs:
-  http://play.1122.localhost
-  http://front.1122.localhost
-  http://api.1122.localhost
-  http://room-api.1122.localhost
-  http://map-storage.1122.localhost
-  http://uploader.1122.localhost
-  http://icon.1122.localhost
-  http://maps.1122.localhost
-  http://meet.1122.localhost
-  http://traefik.1122.localhost
+  https://play.1122.localhost
+  https://front.1122.localhost
+  https://api.1122.localhost
+  https://room-api.1122.localhost
+  https://map-storage.1122.localhost
+  https://uploader.1122.localhost
+  https://icon.1122.localhost
+  https://maps.1122.localhost
+  https://meet.1122.localhost
+  https://traefik.1122.localhost
+
+HTTP on port 80 redirects to HTTPS.
+The first browser visit will warn about the local self-signed certificate unless you trust contrib/docker/certs/dev-cert.pem.
 EOF
 }
 
 cd "$ROOT_DIR"
 ensure_docker
 ensure_env_file
+"$CERT_SCRIPT"
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config >/dev/null
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d
 print_urls

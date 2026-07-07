@@ -1,3 +1,5 @@
 wa/*
 .env
 .env.dev
+certs/dev-cert.pem
+certs/dev-key.pem

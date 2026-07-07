@@ -9,16 +9,24 @@ services:
     command:
       - --api.insecure=true
       - --providers.docker=true
+      - --providers.file.filename=/etc/traefik/dynamic/tls.yaml
       - --providers.docker.exposedbydefault=false
       - --entryPoints.web.address=:80
+      - --entryPoints.web.http.redirections.entryPoint.to=websecure
+      - --entryPoints.web.http.redirections.entryPoint.scheme=https
+      - --entryPoints.websecure.address=:443
     ports:
       - "80:80"
+      - "443:443"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - ./traefik:/etc/traefik/dynamic:ro
+      - ./certs:/etc/traefik/certs:ro
     labels:
       - traefik.enable=true
       - traefik.http.routers.traefik.rule=Host(`traefik.1122.localhost`)
-      - traefik.http.routers.traefik.entrypoints=web
+      - traefik.http.routers.traefik.entrypoints=websecure
+      - traefik.http.routers.traefik.tls=true
       - traefik.http.routers.traefik.service=api@internal
     networks:
       default:
@@ -61,17 +69,17 @@ services:
       ENABLE_CHAT_ONLINE_LIST: ${ENABLE_CHAT_ONLINE_LIST:-true}
       ENABLE_CHAT_DISCONNECTED_LIST: ${ENABLE_CHAT_DISCONNECTED_LIST:-true}
       ENABLE_TUTORIAL: ${ENABLE_TUTORIAL:-false}
-      ALLOWED_CORS_ORIGIN: http://${DOMAIN:-play.1122.localhost}
-      VITE_URL: http://front.1122.localhost
-      PUSHER_URL: http://${DOMAIN:-play.1122.localhost}
-      FRONT_URL: http://${DOMAIN:-play.1122.localhost}
-      UPLOADER_URL: http://uploader.1122.localhost
-      ICON_URL: http://icon.1122.localhost
+      ALLOWED_CORS_ORIGIN: ${PUBLIC_URL_SCHEME:-https}://${DOMAIN:-play.1122.localhost}
+      VITE_URL: ${PUBLIC_URL_SCHEME:-https}://front.1122.localhost
+      PUSHER_URL: ${PUBLIC_URL_SCHEME:-https}://${DOMAIN:-play.1122.localhost}
+      FRONT_URL: ${PUBLIC_URL_SCHEME:-https}://${DOMAIN:-play.1122.localhost}
+      UPLOADER_URL: ${PUBLIC_URL_SCHEME:-https}://uploader.1122.localhost
+      ICON_URL: ${PUBLIC_URL_SCHEME:-https}://icon.1122.localhost
       SECRET_KEY: ${SECRET_KEY:-dev-secret-key}
       MAP_STORAGE_API_TOKEN: ${MAP_STORAGE_API_TOKEN:-dev-map-storage-token}
       API_URL: back:50051
       DISABLE_ANONYMOUS: ${DISABLE_ANONYMOUS:-false}
-      PUBLIC_MAP_STORAGE_URL: http://map-storage.1122.localhost
+      PUBLIC_MAP_STORAGE_URL: ${PUBLIC_URL_SCHEME:-https}://map-storage.1122.localhost
       INTERNAL_MAP_STORAGE_URL: http://map-storage:3000
       REDIS_HOST: redis
       ENABLE_OPENAPI_ENDPOINT: "true"
@@ -95,21 +103,25 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.front.rule=Host(`front.1122.localhost`)
-      - traefik.http.routers.front.entrypoints=web
+      - traefik.http.routers.front.entrypoints=websecure
+      - traefik.http.routers.front.tls=true
       - traefik.http.routers.front.service=front
       - traefik.http.services.front.loadbalancer.server.port=8080
       - traefik.http.routers.room-api.rule=Host(`room-api.1122.localhost`)
-      - traefik.http.routers.room-api.entrypoints=web
+      - traefik.http.routers.room-api.entrypoints=websecure
+      - traefik.http.routers.room-api.tls=true
       - traefik.http.routers.room-api.service=room-api
       - traefik.http.services.room-api.loadbalancer.server.port=50051
       - traefik.http.services.room-api.loadbalancer.server.scheme=h2c
       - traefik.http.routers.play.rule=Host(`${DOMAIN:-play.1122.localhost}`) && PathPrefix(`/`)
-      - traefik.http.routers.play.entrypoints=web
+      - traefik.http.routers.play.entrypoints=websecure
+      - traefik.http.routers.play.tls=true
       - traefik.http.routers.play.priority=1
       - traefik.http.routers.play.service=play
       - traefik.http.services.play.loadbalancer.server.port=3000
       - traefik.http.routers.play-ws.rule=Host(`${DOMAIN:-play.1122.localhost}`) && PathPrefix(`/ws/`)
-      - traefik.http.routers.play-ws.entrypoints=web
+      - traefik.http.routers.play-ws.entrypoints=websecure
+      - traefik.http.routers.play-ws.tls=true
       - traefik.http.routers.play-ws.priority=5
       - traefik.http.routers.play-ws.service=play-ws
       - traefik.http.services.play-ws.loadbalancer.server.port=3001
@@ -121,13 +133,14 @@ services:
     environment:
       HOST: 0.0.0.0
       NODE_ENV: development
-      FRONT_URL: http://${DOMAIN:-play.1122.localhost}
+      FRONT_URL: ${PUBLIC_URL_SCHEME:-https}://${DOMAIN:-play.1122.localhost}
       STARTUP_COMMAND_0: sudo a2enmod headers
       STARTUP_COMMAND_1: yarn install
     labels:
       - traefik.enable=true
       - traefik.http.routers.maps.rule=Host(`maps.1122.localhost`)
-      - traefik.http.routers.maps.entrypoints=web
+      - traefik.http.routers.maps.entrypoints=websecure
+      - traefik.http.routers.maps.tls=true
       - traefik.http.services.maps.loadbalancer.server.port=80
 
   back:
@@ -141,7 +154,7 @@ services:
       - "9232:9229"
     environment:
       CHOKIDAR_USEPOLLING: "true"
-      PLAY_URL: http://${DOMAIN:-play.1122.localhost}
+      PLAY_URL: ${PUBLIC_URL_SCHEME:-https}://${DOMAIN:-play.1122.localhost}
       MINIMUM_DISTANCE: ${MINIMUM_DISTANCE:-64}
       GROUP_RADIUS: ${GROUP_RADIUS:-48}
       STARTUP_COMMAND_1: ../wait-proto.sh
@@ -156,7 +169,7 @@ services:
       NODE_ENV: development
       STORE_VARIABLES_FOR_LOCAL_MAPS: "true"
       MAP_STORAGE_URL: map-storage:50053
-      PUBLIC_MAP_STORAGE_URL: http://map-storage.1122.localhost
+      PUBLIC_MAP_STORAGE_URL: ${PUBLIC_URL_SCHEME:-https}://map-storage.1122.localhost
       INTERNAL_MAP_STORAGE_URL: http://map-storage:3000
       PLAYER_VARIABLES_MAX_TTL: ${PLAYER_VARIABLES_MAX_TTL:--1}
       ENABLE_CHAT: ${ENABLE_CHAT:-false}
@@ -167,7 +180,8 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.back.rule=Host(`api.1122.localhost`)
-      - traefik.http.routers.back.entrypoints=web
+      - traefik.http.routers.back.entrypoints=websecure
+      - traefik.http.routers.back.tls=true
       - traefik.http.routers.back.service=back
       - traefik.http.services.back.loadbalancer.server.port=8080
 
@@ -193,7 +207,7 @@ services:
       API_URL: back:50051
       PATH_PREFIX: ""
       MAP_STORAGE_API_TOKEN: ${MAP_STORAGE_API_TOKEN:-dev-map-storage-token}
-      PUSHER_URL: http://${DOMAIN:-play.1122.localhost}
+      PUSHER_URL: ${PUBLIC_URL_SCHEME:-https}://${DOMAIN:-play.1122.localhost}
       WHITELISTED_RESOURCE_URLS: ${WHITELISTED_RESOURCE_URLS:-}
       SECRET_KEY: ${SECRET_KEY:-dev-secret-key}
       STORAGE_DIRECTORY: /maps
@@ -203,11 +217,13 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.map-storage.rule=Host(`map-storage.1122.localhost`)
-      - traefik.http.routers.map-storage.entrypoints=web
+      - traefik.http.routers.map-storage.entrypoints=websecure
+      - traefik.http.routers.map-storage.tls=true
       - traefik.http.routers.map-storage.service=map-storage
       - traefik.http.services.map-storage.loadbalancer.server.port=3000
       - traefik.http.routers.map-storage-ui.rule=Host(`map-storage.1122.localhost`) && PathPrefix(`/ui/`)
-      - traefik.http.routers.map-storage-ui.entrypoints=web
+      - traefik.http.routers.map-storage-ui.entrypoints=websecure
+      - traefik.http.routers.map-storage-ui.tls=true
       - traefik.http.routers.map-storage-ui.service=map-storage-ui
       - traefik.http.services.map-storage-ui.loadbalancer.server.port=8080
 
@@ -223,7 +239,7 @@ services:
     environment:
       DEBUG: "*"
       STARTUP_COMMAND_1: ../npm-install.sh
-      UPLOADER_URL: http://uploader.1122.localhost
+      UPLOADER_URL: ${PUBLIC_URL_SCHEME:-https}://uploader.1122.localhost
       REDIS_HOST: ${UPLOADER_REDIS_HOST:-redis}
       REDIS_PORT: ${UPLOADER_REDIS_PORT:-6379}
       REDIS_DB_NUMBER: ${UPLOADER_REDIS_DB_NUMBER:-1}
@@ -234,7 +250,8 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.uploader.rule=Host(`uploader.1122.localhost`)
-      - traefik.http.routers.uploader.entrypoints=web
+      - traefik.http.routers.uploader.entrypoints=websecure
+      - traefik.http.routers.uploader.tls=true
       - traefik.http.services.uploader.loadbalancer.server.port=8080
 
   messages:
@@ -259,7 +276,8 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.icon.rule=Host(`icon.1122.localhost`)
-      - traefik.http.routers.icon.entrypoints=web
+      - traefik.http.routers.icon.entrypoints=websecure
+      - traefik.http.routers.icon.tls=true
       - traefik.http.services.icon.loadbalancer.server.port=8080
 
   jitsi-web:
@@ -267,7 +285,7 @@ services:
     depends_on:
       - jvb
     environment:
-      PUBLIC_URL: http://meet.1122.localhost
+      PUBLIC_URL: ${PUBLIC_URL_SCHEME:-https}://meet.1122.localhost
       DISABLE_HTTPS: "1"
       ENABLE_HTTP_REDIRECT: "0"
       ENABLE_AUTH: "0"
@@ -289,14 +307,17 @@ services:
       - jitsi-transcripts:/usr/share/jitsi-meet/transcripts
     labels:
       - traefik.enable=true
+      - traefik.docker.network=1122-virtual-campus-dev_default
       - traefik.http.routers.meet.rule=Host(`meet.1122.localhost`)
-      - traefik.http.routers.meet.entrypoints=web
+      - traefik.http.routers.meet.entrypoints=websecure
+      - traefik.http.routers.meet.tls=true
+      - traefik.http.routers.meet.service=meet
       - traefik.http.services.meet.loadbalancer.server.port=80
 
   prosody:
     image: ${JITSI_IMAGE_REPO:-jitsi}/prosody:${JITSI_IMAGE_VERSION:-stable-10978}
     environment:
-      PUBLIC_URL: http://meet.1122.localhost
+      PUBLIC_URL: ${PUBLIC_URL_SCHEME:-https}://meet.1122.localhost
       ENABLE_AUTH: "0"
       AUTH_TYPE: anonymous
       ENABLE_GUESTS: "1"
@@ -350,7 +371,7 @@ services:
     ports:
       - "10000:10000/udp"
     environment:
-      PUBLIC_URL: http://meet.1122.localhost
+      PUBLIC_URL: ${PUBLIC_URL_SCHEME:-https}://meet.1122.localhost
       ENABLE_COLIBRI_WEBSOCKET: "1"
       JVB_AUTH_USER: jvb
       JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:-dev-jvb-password}
