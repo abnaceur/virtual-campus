@@ -1,0 +1,103 @@
+# 1122 Virtual Campus Local Development
+
+This stack is the source-code development setup for the 1122 Virtual Campus.
+
+Use [`docker-compose.dev.yaml`](./docker-compose.dev.yaml) when you want to add features, edit code, or validate local changes. It mounts the repository source code into development containers and runs the same development commands used by the root [`docker-compose.yaml`](../../docker-compose.yaml).
+
+For `play`, the container runs the same underlying dev sub-processes as the standard local workflow, but skips `svelte-check --watch` because that watcher is unstable in this Docker-mounted setup and can stop the whole container without affecting application runtime.
+
+Use [`docker-compose.prod.yaml`](./docker-compose.prod.yaml) only for deployment-style environments. It runs prebuilt WorkAdventure images and is not suitable for day-to-day feature development.
+
+## What this stack runs
+
+- Traefik at `http://traefik.1122.localhost`
+- Source-mounted `play`, `back`, `map-storage`, `uploader`, and `messages` services
+- Redis and icon service
+- A local `maps` host for `START_ROOM_URL=/_/global/maps.1122.localhost/starter/map.json`
+- Local Jitsi (`jitsi-web`, `prosody`, `jicofo`, `jvb`) exposed at `http://meet.1122.localhost`
+
+## Start
+
+From the repository root:
+
+```bash
+./scripts/dev-up.sh
+```
+
+The script will:
+
+- check that Docker is running
+- create `contrib/docker/.env.dev` from `contrib/docker/.env.dev.template` if needed
+- validate the compose file
+- start the full local stack
+
+The default development template disables Matrix chat integration because this local stack does not include a Matrix server. You can re-enable chat later by editing `contrib/docker/.env.dev` and adding the Matrix services and variables you need.
+
+## Stop
+
+```bash
+./scripts/dev-down.sh
+```
+
+## Logs
+
+```bash
+./scripts/dev-logs.sh
+```
+
+Tail only selected services:
+
+```bash
+./scripts/dev-logs.sh play back map-storage
+```
+
+## Recreate Containers
+
+Use this after base image changes or when you want all containers recreated:
+
+```bash
+./scripts/dev-rebuild.sh
+```
+
+## Local URLs
+
+- `http://play.1122.localhost`
+- `http://front.1122.localhost`
+- `http://api.1122.localhost`
+- `http://room-api.1122.localhost`
+- `http://map-storage.1122.localhost`
+- `http://uploader.1122.localhost`
+- `http://icon.1122.localhost`
+- `http://maps.1122.localhost`
+- `http://meet.1122.localhost`
+- `http://traefik.1122.localhost`
+
+## Authentication
+
+The local development stack does not include OAuth. `play.1122.localhost` is exposed directly through Traefik for local feature development.
+
+## Local Jitsi
+
+The development stack includes a local Jitsi deployment that follows the official `docker-jitsi-meet` service split:
+
+- `jitsi-web`
+- `prosody`
+- `jicofo`
+- `jvb`
+
+WorkAdventure is configured with:
+
+- `JITSI_URL=meet.1122.localhost`
+- `JITSI_PRIVATE_MODE=false`
+
+The HTTP UI is routed through Traefik at `http://meet.1122.localhost`.
+
+The WebRTC media bridge still needs UDP on port `10000`, so `jvb` publishes `10000/udp` directly on the host.
+
+## Where To Edit Code
+
+- `play` source: [play](/home/abn/project/1122-virtual-campus/play)
+- `back` source: [back](/home/abn/project/1122-virtual-campus/back)
+- `map-storage` source: [map-storage](/home/abn/project/1122-virtual-campus/map-storage)
+- `uploader` source: [uploader](/home/abn/project/1122-virtual-campus/uploader)
+Because the repository is mounted into the containers, code changes are picked up by the development processes running inside `play`, `back`, `map-storage`, `uploader`, and `messages`.

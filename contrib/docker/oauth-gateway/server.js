@@ -8,7 +8,6 @@ const path = require('path');
 
 const app = express();
 const PORT = process.env.PORT || 3002;
-
 // Environment configuration
 const ENV = process.env.NODE_ENV || process.env.ENV || 'development';
 
@@ -24,7 +23,6 @@ const USERINFO_URL = process.env.OAUTH_USERINFO_URL || 'https://api.1122.ae/v1/o
 const API_AUTHORIZE_URL = 'https://api.1122.ae/v1/oauth/authorize';
 
 const PUBLIC_DOMAIN = process.env.DOMAIN || 'play.1122.ae';
-
 // Session configuration
 const SESSION_SECRET = process.env.SESSION_SECRET || 'oauth-test-secret-2024';
 const SESSION_SECURE = process.env.NODE_ENV === 'production';
@@ -191,7 +189,6 @@ app.get('/auth/verify', (req, res) => {
 // Login endpoint - redirects to intra.1122.ae
 app.get('/auth/login', (req, res) => {
     const redirectUrl = req.query.redirect || '/';
-    
     req.session.redirect_after_auth = redirectUrl;
     
     const { codeVerifier, codeChallenge } = generatePKCE();
@@ -636,7 +633,7 @@ app.get('/api/userinfo', async (req, res) => {
     if (!token) {
         return res.status(401).json({ error: 'Not authenticated' });
     }
-    
+
     try {
         const response = await axios.get(USERINFO_URL, {
             headers: { 'Authorization': `Bearer ${token}` }

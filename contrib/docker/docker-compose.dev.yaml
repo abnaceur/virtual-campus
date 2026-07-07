@@ -1,0 +1,382 @@
+name: 1122-virtual-campus-dev
+
+x-repo-mount: &repo_mount
+  - ../../:/usr/src/app
+
+services:
+  reverse-proxy:
+    image: traefik:v3.6.1
+    command:
+      - --api.insecure=true
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entryPoints.web.address=:80
+    ports:
+      - "80:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.traefik.rule=Host(`traefik.1122.localhost`)
+      - traefik.http.routers.traefik.entrypoints=web
+      - traefik.http.routers.traefik.service=api@internal
+    networks:
+      default:
+        aliases:
+          - play.1122.localhost
+          - front.1122.localhost
+          - api.1122.localhost
+          - room-api.1122.localhost
+          - map-storage.1122.localhost
+          - uploader.1122.localhost
+          - icon.1122.localhost
+          - maps.1122.localhost
+          - meet.1122.localhost
+          - traefik.1122.localhost
+
+  play:
+    image: thecodingmachine/nodejs:v2-20-bullseye
+    command: sh -lc 'npx concurrently --kill-others-on-fail "npm:dev-front" "npm:typesafe-i18n-watch" "npm:watch-iframe-api" "npm:dev-pusher"'
+    working_dir: /usr/src/app/play
+    volumes: *repo_mount
+    tmpfs:
+      - /tmp
+    ports:
+      - "9231:9229"
+      - "9235:9235"
+    environment:
+      CHOKIDAR_USEPOLLING: "true"
+      STARTUP_COMMAND_1: ../wait-proto.sh
+      STARTUP_COMMAND_2: ../npm-install.sh
+      STARTUP_COMMAND_3: npm run typesafe-i18n
+      HOST: 0.0.0.0
+      NODE_ENV: development
+      DEBUG_COLORS: "true"
+      DEBUG_ERROR_MESSAGES: "true"
+      JITSI_URL: ${JITSI_URL:-meet.1122.localhost}
+      JITSI_PRIVATE_MODE: ${JITSI_PRIVATE_MODE:-false}
+      ENABLE_MAP_EDITOR: ${ENABLE_MAP_EDITOR:-true}
+      ENABLE_CHAT: ${ENABLE_CHAT:-true}
+      ENABLE_CHAT_UPLOAD: ${ENABLE_CHAT_UPLOAD:-true}
+      ENABLE_CHAT_ONLINE_LIST: ${ENABLE_CHAT_ONLINE_LIST:-true}
+      ENABLE_CHAT_DISCONNECTED_LIST: ${ENABLE_CHAT_DISCONNECTED_LIST:-true}
+      ENABLE_TUTORIAL: ${ENABLE_TUTORIAL:-false}
+      ALLOWED_CORS_ORIGIN: http://${DOMAIN:-play.1122.localhost}
+      VITE_URL: http://front.1122.localhost
+      PUSHER_URL: http://${DOMAIN:-play.1122.localhost}
+      FRONT_URL: http://${DOMAIN:-play.1122.localhost}
+      UPLOADER_URL: http://uploader.1122.localhost
+      ICON_URL: http://icon.1122.localhost
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-key}
+      MAP_STORAGE_API_TOKEN: ${MAP_STORAGE_API_TOKEN:-dev-map-storage-token}
+      API_URL: back:50051
+      DISABLE_ANONYMOUS: ${DISABLE_ANONYMOUS:-false}
+      PUBLIC_MAP_STORAGE_URL: http://map-storage.1122.localhost
+      INTERNAL_MAP_STORAGE_URL: http://map-storage:3000
+      REDIS_HOST: redis
+      ENABLE_OPENAPI_ENDPOINT: "true"
+      START_ROOM_URL: ${START_ROOM_URL:-/_/global/maps.1122.localhost/starter/map.json}
+      SERVER_NAME: ${SERVER_NAME:-1122 Virtual Campus (Dev)}
+      SERVER_MOTD: ${SERVER_MOTD:-Local source-based development environment}
+      ROOM_API_PORT: "50051"
+      ROOM_API_SECRET_KEY: ${ROOM_API_SECRET_KEY:-dev-room-api-secret}
+      MAX_PER_GROUP: ${MAX_PER_GROUP:-4}
+      MAX_USERNAME_LENGTH: ${MAX_USERNAME_LENGTH:-20}
+      MINIMUM_DISTANCE: ${MINIMUM_DISTANCE:-64}
+      BACKGROUND_TRANSFORMER_ENGINE: ${BACKGROUND_TRANSFORMER_ENGINE:-selfie-segmentation}
+      MAP_EDITOR_ALLOW_ALL_USERS: ${MAP_EDITOR_ALLOW_ALL_USERS:-true}
+    depends_on:
+      - messages
+      - back
+      - redis
+      - map-storage
+      - uploader
+      - icon
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.front.rule=Host(`front.1122.localhost`)
+      - traefik.http.routers.front.entrypoints=web
+      - traefik.http.routers.front.service=front
+      - traefik.http.services.front.loadbalancer.server.port=8080
+      - traefik.http.routers.room-api.rule=Host(`room-api.1122.localhost`)
+      - traefik.http.routers.room-api.entrypoints=web
+      - traefik.http.routers.room-api.service=room-api
+      - traefik.http.services.room-api.loadbalancer.server.port=50051
+      - traefik.http.services.room-api.loadbalancer.server.scheme=h2c
+      - traefik.http.routers.play.rule=Host(`${DOMAIN:-play.1122.localhost}`) && PathPrefix(`/`)
+      - traefik.http.routers.play.entrypoints=web
+      - traefik.http.routers.play.priority=1
+      - traefik.http.routers.play.service=play
+      - traefik.http.services.play.loadbalancer.server.port=3000
+      - traefik.http.routers.play-ws.rule=Host(`${DOMAIN:-play.1122.localhost}`) && PathPrefix(`/ws/`)
+      - traefik.http.routers.play-ws.entrypoints=web
+      - traefik.http.routers.play-ws.priority=5
+      - traefik.http.routers.play-ws.service=play-ws
+      - traefik.http.services.play-ws.loadbalancer.server.port=3001
+
+  maps:
+    image: thecodingmachine/php:8.1-v4-apache-node12
+    volumes:
+      - ../../maps:/var/www/html
+    environment:
+      HOST: 0.0.0.0
+      NODE_ENV: development
+      FRONT_URL: http://${DOMAIN:-play.1122.localhost}
+      STARTUP_COMMAND_0: sudo a2enmod headers
+      STARTUP_COMMAND_1: yarn install
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.maps.rule=Host(`maps.1122.localhost`)
+      - traefik.http.routers.maps.entrypoints=web
+      - traefik.http.services.maps.loadbalancer.server.port=80
+
+  back:
+    image: thecodingmachine/nodejs:v2-22-bullseye
+    command: npm run dev
+    working_dir: /usr/src/app/back
+    volumes: *repo_mount
+    tmpfs:
+      - /tmp
+    ports:
+      - "9232:9229"
+    environment:
+      CHOKIDAR_USEPOLLING: "true"
+      PLAY_URL: http://${DOMAIN:-play.1122.localhost}
+      MINIMUM_DISTANCE: ${MINIMUM_DISTANCE:-64}
+      GROUP_RADIUS: ${GROUP_RADIUS:-48}
+      STARTUP_COMMAND_1: ../wait-proto.sh
+      STARTUP_COMMAND_2: ../npm-install.sh
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-key}
+      ENABLE_MAP_EDITOR: ${ENABLE_MAP_EDITOR:-true}
+      ALLOW_ARTILLERY: "true"
+      JITSI_URL: ${JITSI_URL:-meet.1122.localhost}
+      JITSI_PRIVATE_MODE: ${JITSI_PRIVATE_MODE:-false}
+      MAX_PER_GROUP: ${MAX_PER_GROUP:-4}
+      REDIS_HOST: redis
+      NODE_ENV: development
+      STORE_VARIABLES_FOR_LOCAL_MAPS: "true"
+      MAP_STORAGE_URL: map-storage:50053
+      PUBLIC_MAP_STORAGE_URL: http://map-storage.1122.localhost
+      INTERNAL_MAP_STORAGE_URL: http://map-storage:3000
+      PLAYER_VARIABLES_MAX_TTL: ${PLAYER_VARIABLES_MAX_TTL:--1}
+      ENABLE_CHAT: ${ENABLE_CHAT:-false}
+      ENABLE_CHAT_UPLOAD: ${ENABLE_CHAT_UPLOAD:-false}
+    depends_on:
+      - messages
+      - redis
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.back.rule=Host(`api.1122.localhost`)
+      - traefik.http.routers.back.entrypoints=web
+      - traefik.http.routers.back.service=back
+      - traefik.http.services.back.loadbalancer.server.port=8080
+
+  map-storage:
+    image: thecodingmachine/nodejs:v2-22-bullseye
+    command: npm run start:dev
+    working_dir: /usr/src/app/map-storage
+    volumes:
+      - ../../:/usr/src/app
+      - map-storage-data:/maps
+    tmpfs:
+      - /tmp
+    ports:
+      - "9233:9229"
+    environment:
+      CHOKIDAR_USEPOLLING: "true"
+      STARTUP_COMMAND_1: ../wait-proto.sh
+      STARTUP_COMMAND_2: ../npm-install.sh
+      NODE_ENV: development
+      ENABLE_BASIC_AUTHENTICATION: "false"
+      ENABLE_BEARER_AUTHENTICATION: "true"
+      AUTHENTICATION_TOKEN: ${MAP_STORAGE_API_TOKEN:-dev-map-storage-token}
+      API_URL: back:50051
+      PATH_PREFIX: ""
+      MAP_STORAGE_API_TOKEN: ${MAP_STORAGE_API_TOKEN:-dev-map-storage-token}
+      PUSHER_URL: http://${DOMAIN:-play.1122.localhost}
+      WHITELISTED_RESOURCE_URLS: ${WHITELISTED_RESOURCE_URLS:-}
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-key}
+      STORAGE_DIRECTORY: /maps
+    depends_on:
+      - messages
+      - back
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.map-storage.rule=Host(`map-storage.1122.localhost`)
+      - traefik.http.routers.map-storage.entrypoints=web
+      - traefik.http.routers.map-storage.service=map-storage
+      - traefik.http.services.map-storage.loadbalancer.server.port=3000
+      - traefik.http.routers.map-storage-ui.rule=Host(`map-storage.1122.localhost`) && PathPrefix(`/ui/`)
+      - traefik.http.routers.map-storage-ui.entrypoints=web
+      - traefik.http.routers.map-storage-ui.service=map-storage-ui
+      - traefik.http.services.map-storage-ui.loadbalancer.server.port=8080
+
+  uploader:
+    image: thecodingmachine/nodejs:v2-20-bullseye
+    command: npm run dev
+    working_dir: /usr/src/app/uploader
+    volumes: *repo_mount
+    tmpfs:
+      - /tmp
+    ports:
+      - "9234:9229"
+    environment:
+      DEBUG: "*"
+      STARTUP_COMMAND_1: ../npm-install.sh
+      UPLOADER_URL: http://uploader.1122.localhost
+      REDIS_HOST: ${UPLOADER_REDIS_HOST:-redis}
+      REDIS_PORT: ${UPLOADER_REDIS_PORT:-6379}
+      REDIS_DB_NUMBER: ${UPLOADER_REDIS_DB_NUMBER:-1}
+      ENABLE_CHAT_UPLOAD: ${ENABLE_CHAT_UPLOAD:-true}
+      UPLOAD_MAX_FILESIZE: ${UPLOAD_MAX_FILESIZE:-10485760}
+    depends_on:
+      - redis
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.uploader.rule=Host(`uploader.1122.localhost`)
+      - traefik.http.routers.uploader.entrypoints=web
+      - traefik.http.services.uploader.loadbalancer.server.port=8080
+
+  messages:
+    image: thecodingmachine/nodejs:v2-20-bullseye-build
+    environment:
+      STARTUP_COMMAND_1: npm install
+      STARTUP_COMMAND_2: npm run proto:watch
+    volumes:
+      - ../../messages:/usr/src/app
+      - ../../back:/usr/src/back
+      - ../../play:/usr/src/play
+      - ../../map-storage:/usr/src/map-storage
+      - ../../libs:/usr/src/libs
+
+  redis:
+    image: redis:6
+    volumes:
+      - redisdata:/data
+
+  icon:
+    image: matthiasluedtke/iconserver:v3.21.0
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.icon.rule=Host(`icon.1122.localhost`)
+      - traefik.http.routers.icon.entrypoints=web
+      - traefik.http.services.icon.loadbalancer.server.port=8080
+
+  jitsi-web:
+    image: ${JITSI_IMAGE_REPO:-jitsi}/web:${JITSI_IMAGE_VERSION:-stable-10978}
+    depends_on:
+      - jvb
+    environment:
+      PUBLIC_URL: http://meet.1122.localhost
+      DISABLE_HTTPS: "1"
+      ENABLE_HTTP_REDIRECT: "0"
+      ENABLE_AUTH: "0"
+      AUTH_TYPE: anonymous
+      ENABLE_GUESTS: "1"
+      ENABLE_XMPP_WEBSOCKET: "1"
+      ENABLE_COLIBRI_WEBSOCKET: "1"
+      ENABLE_WELCOME_PAGE: "0"
+      XMPP_SERVER: prosody
+      XMPP_BOSH_URL_BASE: http://prosody:5280
+      XMPP_DOMAIN: meet.1122.localhost
+      XMPP_AUTH_DOMAIN: auth.meet.1122.localhost
+      XMPP_GUEST_DOMAIN: guest.meet.1122.localhost
+      XMPP_MUC_DOMAIN: muc.meet.1122.localhost
+      TZ: ${TZ:-UTC}
+    volumes:
+      - jitsi-web-config:/config
+      - jitsi-web-storage:/storage
+      - jitsi-transcripts:/usr/share/jitsi-meet/transcripts
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.meet.rule=Host(`meet.1122.localhost`)
+      - traefik.http.routers.meet.entrypoints=web
+      - traefik.http.services.meet.loadbalancer.server.port=80
+
+  prosody:
+    image: ${JITSI_IMAGE_REPO:-jitsi}/prosody:${JITSI_IMAGE_VERSION:-stable-10978}
+    environment:
+      PUBLIC_URL: http://meet.1122.localhost
+      ENABLE_AUTH: "0"
+      AUTH_TYPE: anonymous
+      ENABLE_GUESTS: "1"
+      ENABLE_XMPP_WEBSOCKET: "1"
+      JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD:-dev-jicofo-password}
+      JVB_AUTH_USER: jvb
+      JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:-dev-jvb-password}
+      XMPP_SERVER: prosody
+      XMPP_DOMAIN: meet.1122.localhost
+      XMPP_AUTH_DOMAIN: auth.meet.1122.localhost
+      XMPP_GUEST_DOMAIN: guest.meet.1122.localhost
+      XMPP_MUC_DOMAIN: muc.meet.1122.localhost
+      XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.localhost
+      TZ: ${TZ:-UTC}
+    expose:
+      - "5222"
+      - "5269"
+      - "5280"
+      - "5347"
+    volumes:
+      - jitsi-prosody-config:/config
+      - jitsi-prosody-plugins:/prosody-plugins-custom
+      - jitsi-prosody-data:/var/lib/prosody
+
+  jicofo:
+    image: ${JITSI_IMAGE_REPO:-jitsi}/jicofo:${JITSI_IMAGE_VERSION:-stable-10978}
+    depends_on:
+      - prosody
+    environment:
+      ENABLE_AUTH: "0"
+      AUTH_TYPE: anonymous
+      ENABLE_AUTO_OWNER: "1"
+      JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD:-dev-jicofo-password}
+      JVB_BREWERY_MUC: jvbbrewery
+      JVB_XMPP_SERVER: prosody
+      JVB_XMPP_AUTH_DOMAIN: auth.meet.1122.localhost
+      JVB_XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.localhost
+      XMPP_SERVER: prosody
+      XMPP_DOMAIN: meet.1122.localhost
+      XMPP_AUTH_DOMAIN: auth.meet.1122.localhost
+      XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.localhost
+      XMPP_MUC_DOMAIN: muc.meet.1122.localhost
+      TZ: ${TZ:-UTC}
+    volumes:
+      - jitsi-jicofo-config:/config
+
+  jvb:
+    image: ${JITSI_IMAGE_REPO:-jitsi}/jvb:${JITSI_IMAGE_VERSION:-stable-10978}
+    depends_on:
+      - prosody
+    ports:
+      - "10000:10000/udp"
+    environment:
+      PUBLIC_URL: http://meet.1122.localhost
+      ENABLE_COLIBRI_WEBSOCKET: "1"
+      JVB_AUTH_USER: jvb
+      JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:-dev-jvb-password}
+      JVB_BREWERY_MUC: jvbbrewery
+      JVB_PORT: "10000"
+      JVB_ADVERTISE_IPS: ${JVB_ADVERTISE_IPS:-127.0.0.1}
+      JVB_WS_DOMAIN: meet.1122.localhost
+      JVB_WS_SERVER_ID: jvb
+      JVB_XMPP_SERVER: prosody
+      JVB_XMPP_AUTH_DOMAIN: auth.meet.1122.localhost
+      JVB_XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.localhost
+      XMPP_SERVER: prosody
+      XMPP_AUTH_DOMAIN: auth.meet.1122.localhost
+      XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.localhost
+      TZ: ${TZ:-UTC}
+    volumes:
+      - jitsi-jvb-config:/config
+
+volumes:
+  redisdata:
+  map-storage-data:
+  jitsi-web-config:
+  jitsi-web-storage:
+  jitsi-transcripts:
+  jitsi-prosody-config:
+  jitsi-prosody-plugins:
+  jitsi-prosody-data:
+  jitsi-jicofo-config:
+  jitsi-jvb-config:
