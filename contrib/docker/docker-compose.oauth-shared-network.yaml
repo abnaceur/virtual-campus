@@ -1,0 +1,21 @@
+services:
+  admin-space:
+    environment:
+      OAUTH_ENVIRONMENT_PRESET: shared_docker
+      OAUTH_PROVIDER_BASE_URL: ${OAUTH_PROVIDER_BASE_URL:-http://p2p-gateway:3000}
+      P2P_OAUTH_SHARED_BASE_URL: ${OAUTH_PROVIDER_BASE_URL:-http://p2p-gateway:3000}
+    networks:
+      - default
+      - p2p-oauth
+
+  oauth-guard:
+    environment:
+      OAUTH_PROVIDER_BASE_URL: ${OAUTH_PROVIDER_BASE_URL:-http://p2p-gateway:3000}
+    networks:
+      - default
+      - p2p-oauth
+
+networks:
+  p2p-oauth:
+    external: true
+    name: ${P2P_OAUTH_NETWORK:-p2p-intra-dev_p2p}

@@ -2,6 +2,8 @@ module.exports = function seedDefaultSettings(db, encrypt) {
   const publicScheme = process.env.PUBLIC_URL_SCHEME || (process.env.SESSION_SECURE === "false" ? "http" : "https");
   const publicDomain = process.env.DOMAIN || "play.1122.ae";
   const redirectUri = process.env.OAUTH_REDIRECT_URI || `${publicScheme}://${publicDomain}/oauth/callback`;
+  const providerBaseUrl = String(process.env.OAUTH_PROVIDER_BASE_URL || "https://api.1122.ae").replace(/\/$/, "");
+  const environmentPreset = process.env.OAUTH_ENVIRONMENT_PRESET || (process.env.NODE_ENV === "production" ? "production" : "custom");
   const settings = [
     ["SERVER_NAME", "1122 Virtual Campus", "string", "general", 0],
     ["SERVER_MOTD", "Welcome to 1122 Virtual Campus", "string", "general", 0],
@@ -47,16 +49,16 @@ module.exports = function seedDefaultSettings(db, encrypt) {
   const environmentClientSecret = process.env.OAUTH_CLIENT_SECRET || process.env.OPENID_CLIENT_SECRET || "";
   const environmentEnabled = Boolean(environmentClientId && environmentClientSecret);
   db.prepare(`INSERT OR IGNORE INTO oauth_client_config
-    (id, enabled, client_id, client_secret_encrypted, authorization_url, token_url, user_info_url, redirect_uri, scopes,
-     public_domain, session_domain, session_secure, login_page_title, login_button_label,
+    (id, enabled, client_id, client_secret_encrypted, token_endpoint_auth_method, authorization_url, token_url, user_info_url, redirect_uri, scopes,
+     public_domain, session_domain, session_secure, login_page_title, login_button_label, environment_preset,
      session_secret_encrypted)
-    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '1122 Virtual Campus', 'Login with 1122 Intranet', ?)`)
-    .run(environmentEnabled ? 1 : 0, environmentClientId || null, encrypt(environmentClientSecret),
-      process.env.OAUTH_AUTHORIZE_API_URL || process.env.OAUTH_AUTHORIZE_URL || "https://api.1122.ae/v1/oauth/authorize",
-      process.env.OAUTH_TOKEN_URL || "https://api.1122.ae/v1/oauth/token",
-      process.env.OAUTH_USERINFO_URL || "https://api.1122.ae/v1/oauth/userinfo",
+    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '1122 Virtual Campus', 'Login with 1122 Intranet', ?, ?)`)
+    .run(environmentEnabled ? 1 : 0, environmentClientId || null, encrypt(environmentClientSecret), process.env.OAUTH_TOKEN_AUTH_METHOD || "client_secret_post",
+      process.env.OAUTH_AUTHORIZE_API_URL || process.env.OAUTH_AUTHORIZE_URL || `${providerBaseUrl}/v1/oauth/authorize`,
+      process.env.OAUTH_TOKEN_URL || `${providerBaseUrl}/v1/oauth/token`,
+      process.env.OAUTH_USERINFO_URL || `${providerBaseUrl}/v1/oauth/userinfo`,
       redirectUri,
       process.env.OAUTH_SCOPES || "openid profile email", publicDomain,
-      process.env.SESSION_DOMAIN || ".1122.ae", process.env.SESSION_SECURE === "false" ? 0 : 1,
+      process.env.SESSION_DOMAIN || ".1122.ae", process.env.SESSION_SECURE === "false" ? 0 : 1, environmentPreset,
       encrypt(process.env.SESSION_SECRET || "change-this-oauth-session-secret"));
 };

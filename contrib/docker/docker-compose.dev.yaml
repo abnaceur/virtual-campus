@@ -62,6 +62,14 @@ services:
       ADMIN_SESSION_SECURE: "true"
       CAMPUS_URL: ${PUBLIC_URL_SCHEME:-https}://${DOMAIN:-play.1122.localhost}
       MAP_STORAGE_HEALTH_URL: ${PUBLIC_URL_SCHEME:-https}://map-storage.1122.localhost
+      OAUTH_ENVIRONMENT_PRESET: ${OAUTH_ENVIRONMENT_PRESET:-local_host_gateway}
+      OAUTH_PROVIDER_BASE_URL: ${OAUTH_PROVIDER_BASE_URL:-http://host.docker.internal:3001}
+      OAUTH_CLIENT_ID: ${OAUTH_CLIENT_ID:-}
+      OAUTH_CLIENT_SECRET: ${OAUTH_CLIENT_SECRET:-}
+      OAUTH_TOKEN_AUTH_METHOD: ${OAUTH_TOKEN_AUTH_METHOD:-client_secret_post}
+      OAUTH_REDIRECT_URI: ${OAUTH_REDIRECT_URI:-https://play.1122.localhost/oauth/callback}
+      SESSION_DOMAIN: ${SESSION_DOMAIN:-.1122.localhost}
+      SESSION_SECURE: "true"
     labels:
       - traefik.enable=true
       - traefik.http.routers.admin.rule=Host(`admin.1122.localhost`)
@@ -76,6 +84,8 @@ services:
     volumes:
       - ./oauth-gateway:/app
       - oauth-runtime:/runtime:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       NODE_ENV: development
       PORT: "3002"
@@ -87,6 +97,12 @@ services:
       SESSION_DOMAIN: ${SESSION_DOMAIN:-.1122.localhost}
       DOMAIN: ${DOMAIN:-play.1122.localhost}
       OAUTH_ENABLED: ${OAUTH_ENABLED:-false}
+      OAUTH_PROVIDER_BASE_URL: ${OAUTH_PROVIDER_BASE_URL:-http://host.docker.internal:3001}
+      OAUTH_CLIENT_ID: ${OAUTH_CLIENT_ID:-}
+      OAUTH_CLIENT_SECRET: ${OAUTH_CLIENT_SECRET:-}
+      OAUTH_TOKEN_AUTH_METHOD: ${OAUTH_TOKEN_AUTH_METHOD:-client_secret_post}
+      OAUTH_REDIRECT_URI: ${OAUTH_REDIRECT_URI:-https://play.1122.localhost/oauth/callback}
+      OAUTH_SCOPES: ${OAUTH_SCOPES:-openid profile email}
     depends_on:
       - admin-space
     labels:

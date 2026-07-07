@@ -32,10 +32,10 @@ CREATE TABLE IF NOT EXISTS campus_users (
 );
 CREATE TABLE IF NOT EXISTS oauth_client_config (
   id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL DEFAULT 0,
-  client_id TEXT, client_secret_encrypted TEXT, authorization_url TEXT, token_url TEXT,
+  client_id TEXT, client_secret_encrypted TEXT, token_endpoint_auth_method TEXT NOT NULL DEFAULT 'client_secret_post', authorization_url TEXT, token_url TEXT,
   user_info_url TEXT, redirect_uri TEXT, scopes TEXT, public_domain TEXT,
   session_secret_encrypted TEXT, session_domain TEXT, session_secure INTEGER NOT NULL DEFAULT 1,
-  login_page_title TEXT, login_button_label TEXT,
+  login_page_title TEXT, login_button_label TEXT, environment_preset TEXT NOT NULL DEFAULT 'custom',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS maps (
@@ -59,6 +59,14 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
   sid TEXT PRIMARY KEY, session_json TEXT NOT NULL, expires_at INTEGER NOT NULL
 );
 `);
+
+const oauthColumns = new Set(db.prepare("PRAGMA table_info(oauth_client_config)").all().map((column) => column.name));
+if (!oauthColumns.has("environment_preset")) {
+  db.exec("ALTER TABLE oauth_client_config ADD COLUMN environment_preset TEXT NOT NULL DEFAULT 'custom'");
+}
+if (!oauthColumns.has("token_endpoint_auth_method")) {
+  db.exec("ALTER TABLE oauth_client_config ADD COLUMN token_endpoint_auth_method TEXT NOT NULL DEFAULT 'client_secret_post'");
+}
 
 function encryptionKey() {
   return crypto.createHash("sha256").update(process.env.ADMIN_ENCRYPTION_KEY || process.env.ADMIN_SESSION_SECRET || "change-this-admin-encryption-key").digest();

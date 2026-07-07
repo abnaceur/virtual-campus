@@ -35,6 +35,8 @@ test("secret encryption round-trips and runtime OAuth export masks nothing neede
   const runtime = JSON.parse(fs.readFileSync(process.env.OAUTH_RUNTIME_CONFIG, "utf8"));
   assert.equal(runtime.login_page_title, "1122 Virtual Campus");
   assert.equal(runtime.enabled, false);
+  assert.equal(runtime.environment_preset, "custom");
+  assert.equal(runtime.token_endpoint_auth_method, "client_secret_post");
   assert.ok(runtime.session_secret);
 });
 

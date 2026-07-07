@@ -33,6 +33,8 @@ services:
       - PORT=3003
       - ADMIN_DB_PATH=/app/data/admin.sqlite
       - OAUTH_RUNTIME_CONFIG=/runtime/oauth-config.json
+      - OAUTH_ENVIRONMENT_PRESET=${OAUTH_ENVIRONMENT_PRESET:-production}
+      - OAUTH_PROVIDER_BASE_URL=${OAUTH_PROVIDER_BASE_URL:-https://api.1122.ae}
       - ADMIN_SESSION_SECRET=${ADMIN_SESSION_SECRET}
       - ADMIN_ENCRYPTION_KEY=${ADMIN_ENCRYPTION_KEY}
       - ADMIN_INTERNAL_TOKEN=${ADMIN_INTERNAL_TOKEN}
@@ -44,11 +46,12 @@ services:
       - SESSION_SECURE=true
       - OAUTH_CLIENT_ID=${OPENID_CLIENT_ID}
       - OAUTH_CLIENT_SECRET=${OPENID_CLIENT_SECRET}
+      - OAUTH_TOKEN_AUTH_METHOD=${OAUTH_TOKEN_AUTH_METHOD:-client_secret_post}
       - OAUTH_AUTHORIZE_API_URL=${OAUTH_AUTHORIZE_API_URL:-https://api.1122.ae/v1/oauth/authorize}
       - OAUTH_TOKEN_URL=${OAUTH_TOKEN_URL:-https://api.1122.ae/v1/oauth/token}
       - OAUTH_USERINFO_URL=${OAUTH_USERINFO_URL:-https://api.1122.ae/v1/oauth/userinfo}
       - OAUTH_SCOPES=${OAUTH_SCOPES:-openid profile email}
-      - OAUTH_REDIRECT_URI=https://${DOMAIN}/oauth/callback
+      - OAUTH_REDIRECT_URI=https://${DOMAIN:-play.1122.ae}/oauth/callback
       - ADMIN_SESSION_SECURE=true
       - CAMPUS_URL=https://${DOMAIN}
       - MAP_STORAGE_HEALTH_URL=https://${DOMAIN}/map-storage
@@ -81,13 +84,15 @@ services:
       - SESSION_SECRET=${SESSION_SECRET}
       - OAUTH_CLIENT_ID=${OPENID_CLIENT_ID}
       - OAUTH_CLIENT_SECRET=${OPENID_CLIENT_SECRET}
+      - OAUTH_TOKEN_AUTH_METHOD=${OAUTH_TOKEN_AUTH_METHOD:-client_secret_post}
+      - OAUTH_PROVIDER_BASE_URL=${OAUTH_PROVIDER_BASE_URL:-https://api.1122.ae}
       - OAUTH_AUTHORIZE_API_URL=${OAUTH_AUTHORIZE_API_URL:-https://api.1122.ae/v1/oauth/authorize}
       - OAUTH_TOKEN_URL=${OAUTH_TOKEN_URL:-https://api.1122.ae/v1/oauth/token}
       - OAUTH_USERINFO_URL=${OAUTH_USERINFO_URL:-https://api.1122.ae/v1/oauth/userinfo}
       - OAUTH_SCOPES=${OAUTH_SCOPES:-openid profile email}
-      - OAUTH_REDIRECT_URI=https://play.1122.ae/oauth/callback
-      - DOMAIN=play.1122.ae
-      - SESSION_DOMAIN=.1122.ae
+      - OAUTH_REDIRECT_URI=https://${DOMAIN:-play.1122.ae}/oauth/callback
+      - DOMAIN=${DOMAIN:-play.1122.ae}
+      - SESSION_DOMAIN=${SESSION_DOMAIN:-.1122.ae}
       - SESSION_SECURE=true
       - OAUTH_RUNTIME_CONFIG=/runtime/oauth-config.json
       - ADMIN_INTERNAL_URL=http://admin-space:3003
@@ -108,14 +113,14 @@ services:
       - traefik.enable=true
 
       # 🔓 PUBLIC FILES (NO AUTH)
-      - traefik.http.routers.oauth-public.rule=Host(`play.1122.ae`) && PathPrefix(`/public`)
+      - traefik.http.routers.oauth-public.rule=Host(`${DOMAIN:-play.1122.ae}`) && PathPrefix(`/public`)
       - traefik.http.routers.oauth-public.entrypoints=websecure
       - traefik.http.routers.oauth-public.tls.certresolver=letsencrypt
       - traefik.http.routers.oauth-public.priority=100
       - traefik.http.routers.oauth-public.service=oauth-guard
 
       # 🔐 AUTH / LOGIN ROUTES
-      - traefik.http.routers.oauth.rule=Host(`play.1122.ae`) && (PathPrefix(`/auth`) || PathPrefix(`/oauth`) || PathPrefix(`/api`))
+      - traefik.http.routers.oauth.rule=Host(`${DOMAIN:-play.1122.ae}`) && (PathPrefix(`/auth`) || PathPrefix(`/oauth`) || PathPrefix(`/api`))
       - traefik.http.routers.oauth.entrypoints=websecure
       - traefik.http.routers.oauth.tls.certresolver=letsencrypt
       - traefik.http.routers.oauth.priority=50
@@ -165,7 +170,7 @@ services:
       - traefik.http.middlewares.auth-guard.forwardauth.authResponseHeaders=X-User-ID,X-User-Email,X-User-Name,X-User-Photo
 
       # 🌐 MAIN APP (LOW PRIORITY)
-      - traefik.http.routers.play.rule=Host(`play.1122.ae`) && PathPrefix(`/`)
+      - traefik.http.routers.play.rule=Host(`${DOMAIN:-play.1122.ae}`) && PathPrefix(`/`)
       - traefik.http.routers.play.entrypoints=websecure
       - traefik.http.routers.play.tls.certresolver=letsencrypt
       - traefik.http.routers.play.priority=1
@@ -175,7 +180,7 @@ services:
       - traefik.http.services.play.loadbalancer.server.port=3000
 
       # 🔌 WEBSOCKET
-      - traefik.http.routers.play-ws.rule=Host(`play.1122.ae`) && PathPrefix(`/ws/`)
+      - traefik.http.routers.play-ws.rule=Host(`${DOMAIN:-play.1122.ae}`) && PathPrefix(`/ws/`)
       - traefik.http.routers.play-ws.entrypoints=websecure
       - traefik.http.routers.play-ws.tls.certresolver=letsencrypt
       - traefik.http.routers.play-ws.priority=1

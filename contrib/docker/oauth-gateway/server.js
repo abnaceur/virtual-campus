@@ -10,6 +10,8 @@ const app = express();
 const PORT = Number(process.env.PORT || 3002);
 const CONFIG_PATH = process.env.OAUTH_RUNTIME_CONFIG || "/runtime/oauth-config.json";
 const pkceStore = new Map();
+const OAUTH_PARAMETER_NAMES = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method"];
+const SENSITIVE_LOG_KEY = /(^|_)(access_token|refresh_token|client_secret|code_verifier|password|token|secret)($|_)/i;
 
 function envBoolean(value, fallback = false) {
   if (value == null || value === "") return fallback;
@@ -25,13 +27,15 @@ function derivedRedirectUri() {
   return `${publicScheme()}://${domain}/oauth/callback`;
 }
 function environmentConfig() {
+  const providerBaseUrl = String(process.env.OAUTH_PROVIDER_BASE_URL || "https://api.1122.ae").replace(/\/$/, "");
   return {
     enabled: envBoolean(process.env.OAUTH_ENABLED, Boolean(process.env.OAUTH_CLIENT_ID || process.env.OPENID_CLIENT_ID)),
     client_id: process.env.OAUTH_CLIENT_ID || process.env.OPENID_CLIENT_ID || "",
     client_secret: process.env.OAUTH_CLIENT_SECRET || process.env.OPENID_CLIENT_SECRET || "",
-    authorization_url: process.env.OAUTH_AUTHORIZE_API_URL || process.env.OAUTH_AUTHORIZE_URL || "https://api.1122.ae/v1/oauth/authorize",
-    token_url: process.env.OAUTH_TOKEN_URL || "https://api.1122.ae/v1/oauth/token",
-    user_info_url: process.env.OAUTH_USERINFO_URL || "https://api.1122.ae/v1/oauth/userinfo",
+    token_endpoint_auth_method: process.env.OAUTH_TOKEN_AUTH_METHOD || "client_secret_post",
+    authorization_url: process.env.OAUTH_AUTHORIZE_API_URL || process.env.OAUTH_AUTHORIZE_URL || `${providerBaseUrl}/v1/oauth/authorize`,
+    token_url: process.env.OAUTH_TOKEN_URL || `${providerBaseUrl}/v1/oauth/token`,
+    user_info_url: process.env.OAUTH_USERINFO_URL || `${providerBaseUrl}/v1/oauth/userinfo`,
     redirect_uri: process.env.OAUTH_REDIRECT_URI || derivedRedirectUri(),
     scopes: process.env.OAUTH_SCOPES || "openid profile email",
     public_domain: process.env.DOMAIN || "play.1122.ae",
@@ -63,7 +67,7 @@ function normalizeRedirectUri(value, fallback) {
 function parseTokenResponse(data) {
   if (!data || typeof data !== "object") return { accessToken: "" };
   return {
-    accessToken: data.access_token || data.accessToken || data.token || data?.data?.access_token || "",
+    accessToken: data.access_token || "",
     raw: data
   };
 }
@@ -81,20 +85,35 @@ function normalizeUserProfile(profile) {
     raw
   };
 }
+function sanitizeForLog(value, seen = new WeakSet()) {
+  if (value == null || typeof value !== "object") return value;
+  if (seen.has(value)) return "[CIRCULAR]";
+  seen.add(value);
+  if (Array.isArray(value)) return value.map((item) => sanitizeForLog(item, seen));
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+    key,
+    SENSITIVE_LOG_KEY.test(key) ? "[REDACTED]" : sanitizeForLog(item, seen)
+  ]));
+}
 function oauthFailure(req, res, step, message, details = {}) {
-  const sanitized = { ...details };
-  delete sanitized.client_secret;
-  delete sanitized.access_token;
-  delete sanitized.refresh_token;
-  delete sanitized.password;
-  delete sanitized.code_verifier;
-  console.error(`[oauth-gateway] ${step}: ${message}`, sanitized);
+  console.error(`[oauth-gateway] ${step}: ${message}`, sanitizeForLog(details));
   return res.redirect(publicUrl(`/error?error=${encodeURIComponent(message)}`));
 }
 function publicUrl(pathname = "") {
   const current = config();
   const scheme = current.session_secure ? "https" : "http";
   return `${scheme}://${current.public_domain}${pathname}`;
+}
+function safeRelativeRedirect(value) {
+  const candidate = String(value || "/");
+  return candidate.startsWith("/") && !candidate.startsWith("//") ? candidate : "/";
+}
+function authorizationUrl(current, parameters) {
+  const url = new URL(current.authorization_url);
+  for (const name of ["access_token", "refresh_token", "token", "jwt", "client_secret", "code_verifier", "password"]) url.searchParams.delete(name);
+  for (const name of OAUTH_PARAMETER_NAMES) url.searchParams.delete(name);
+  for (const [name, value] of Object.entries(parameters)) url.searchParams.set(name, value);
+  return url.toString();
 }
 function h(value = "") { return String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
 function brandedPage(title, content) {
@@ -137,7 +156,7 @@ app.get("/auth/login", (req, res) => {
   const state = crypto.randomBytes(24).toString("hex");
   const codeVerifier = crypto.randomBytes(48).toString("base64url");
   const codeChallenge = crypto.createHash("sha256").update(codeVerifier).digest("base64url");
-  const redirect = String(req.query.redirect || "/");
+  const redirect = safeRelativeRedirect(req.query.redirect);
   const redirectUri = normalizeRedirectUri(current.redirect_uri, derivedRedirectUri());
   pkceStore.set(state, {
     codeVerifier,
@@ -147,16 +166,23 @@ app.get("/auth/login", (req, res) => {
     scopes: current.scopes,
     expires: Date.now() + 10 * 60 * 1000
   });
-  const query = new URLSearchParams({
-    response_type: "code",
-    client_id: current.client_id,
-    redirect_uri: redirectUri,
-    scope: current.scopes,
-    state,
-    code_challenge: codeChallenge,
-    code_challenge_method: "S256"
-  });
-  res.redirect(`${current.authorization_url}${current.authorization_url.includes("?") ? "&" : "?"}${query}`);
+  try {
+    res.redirect(authorizationUrl(current, {
+      response_type: "code",
+      client_id: current.client_id,
+      redirect_uri: redirectUri,
+      scope: current.scopes,
+      state,
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256"
+    }));
+  } catch (error) {
+    pkceStore.delete(state);
+    oauthFailure(req, res, "authorize_url_invalid", "Campus login is temporarily unavailable.", {
+      authorization_url: maskUrl(current.authorization_url),
+      message: error.message
+    });
+  }
 });
 app.get("/oauth/callback", async (req, res) => {
   const current = config();
@@ -188,12 +214,24 @@ app.get("/oauth/callback", async (req, res) => {
       redirect_uri: redirectUri,
       code_verifier: pending.codeVerifier
     });
-    if (current.client_secret) tokenBody.set("client_secret", current.client_secret);
-    const tokenResponse = await axios.post(current.token_url, tokenBody.toString(), {
-      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-      timeout: 15000,
-      validateStatus: () => true
-    });
+    const tokenHeaders = { "content-type": "application/x-www-form-urlencoded", accept: "application/json" };
+    if (current.token_endpoint_auth_method === "client_secret_basic") {
+      tokenHeaders.authorization = `Basic ${Buffer.from(`${current.client_id}:${current.client_secret}`).toString("base64")}`;
+    } else if (current.token_endpoint_auth_method !== "none" && current.client_secret) {
+      tokenBody.set("client_secret", current.client_secret);
+    }
+    let tokenResponse;
+    try {
+      tokenResponse = await axios.post(current.token_url, tokenBody.toString(), {
+        headers: tokenHeaders,
+        timeout: 15000,
+        validateStatus: () => true
+      });
+    } catch (error) {
+      return oauthFailure(req, res, "token_endpoint_network_error", "Authentication with 1122 Intranet failed: the token endpoint could not be reached.", {
+        endpoint: maskUrl(current.token_url), message: error.message, code: error.code
+      });
+    }
     if (tokenResponse.status < 200 || tokenResponse.status >= 300) {
       return oauthFailure(req, res, "token_endpoint_failed", "Authentication with 1122 Intranet failed: token exchange was rejected by the OAuth provider.", {
         status: tokenResponse.status,
@@ -206,11 +244,18 @@ app.get("/oauth/callback", async (req, res) => {
         response_keys: tokenResponse.data && typeof tokenResponse.data === "object" ? Object.keys(tokenResponse.data) : typeof tokenResponse.data
       });
     }
-    const userResponse = await axios.get(current.user_info_url, {
-      headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
-      timeout: 15000,
-      validateStatus: () => true
-    });
+    let userResponse;
+    try {
+      userResponse = await axios.get(current.user_info_url, {
+        headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
+        timeout: 15000,
+        validateStatus: () => true
+      });
+    } catch (error) {
+      return oauthFailure(req, res, "userinfo_endpoint_network_error", "Authentication with 1122 Intranet failed: the user profile endpoint could not be reached.", {
+        endpoint: maskUrl(current.user_info_url), message: error.message, code: error.code
+      });
+    }
     if (userResponse.status < 200 || userResponse.status >= 300) {
       return oauthFailure(req, res, "userinfo_failed", "Authentication with 1122 Intranet failed: the user profile endpoint rejected the access token.", {
         status: userResponse.status,
@@ -238,31 +283,41 @@ app.get("/oauth/callback", async (req, res) => {
     };
     let userStatus = "active";
     if (process.env.ADMIN_INTERNAL_URL && process.env.ADMIN_INTERNAL_TOKEN) {
-      const saved = await axios.post(`${process.env.ADMIN_INTERNAL_URL}/internal/campus-users/upsert`, sessionUser, {
-        headers: { "x-admin-internal-token": process.env.ADMIN_INTERNAL_TOKEN, "content-type": "application/json" },
-        timeout: 5000,
-        validateStatus: () => true
-      });
+      let saved;
+      try {
+        saved = await axios.post(`${process.env.ADMIN_INTERNAL_URL}/internal/campus-users/upsert`, sessionUser, {
+          headers: { "x-admin-internal-token": process.env.ADMIN_INTERNAL_TOKEN, "content-type": "application/json" },
+          timeout: 5000,
+          validateStatus: () => true
+        });
+      } catch (error) {
+        return oauthFailure(req, res, "admin_sync_network_error", "Authentication with 1122 Intranet failed: the campus profile could not be synchronized.", {
+          endpoint: maskUrl(process.env.ADMIN_INTERNAL_URL), message: error.message, code: error.code
+        });
+      }
       if (saved.status < 200 || saved.status >= 300) {
         return oauthFailure(req, res, "admin_upsert_failed", "Authentication with 1122 Intranet failed: the campus profile could not be synchronized.", {
           status: saved.status,
           response: saved.data
         });
       }
-      userStatus = saved.data.status;
+      userStatus = saved.data?.status || "active";
     }
     req.session.regenerate((error) => {
-      if (error) return res.redirect(publicUrl("/error?message=Unable to create a campus session."));
+      if (error) return oauthFailure(req, res, "session_regenerate_failed", "Authentication succeeded, but the campus session could not be created.", { message: error.message });
       req.session.user_data = sessionUser;
       req.session.user_status = userStatus;
-      req.session.access_token = accessToken;
-      req.session.save(() => res.redirect(publicUrl(pending.redirect.startsWith("/") ? pending.redirect : "/")));
+      req.session.save((saveError) => {
+        if (saveError) return oauthFailure(req, res, "session_save_failed", "Authentication succeeded, but the campus session could not be saved.", { message: saveError.message });
+        return res.redirect(publicUrl(safeRelativeRedirect(pending.redirect)));
+      });
     });
   } catch (error) {
     const response = error.response ? {
       status: error.response.status,
       data: error.response.data
     } : null;
+
     return oauthFailure(req, res, "callback_exception", "Authentication with 1122 Intranet failed: unexpected callback error.", {
       message: error.message,
       response,
@@ -278,4 +333,5 @@ app.get("/", (req, res) => res.redirect(req.session.user_data ? publicUrl("/") :
 
 setInterval(() => { const now = Date.now(); for (const [key, value] of pkceStore) if (value.expires < now) pkceStore.delete(key); }, 60_000).unref();
 if (require.main === module) app.listen(PORT, "0.0.0.0", () => console.log(`1122 OAuth guard listening on ${PORT}; admin config: ${CONFIG_PATH}`));
+app.locals.pkceStore = pkceStore;
 module.exports = app;

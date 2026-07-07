@@ -9,9 +9,12 @@ It is deliberately separate from client authentication: administrators use local
 - SQLite data is stored at `ADMIN_DB_PATH`.
 - OAuth client and session secrets are encrypted with `ADMIN_ENCRYPTION_KEY`.
 - A generated OAuth runtime file is written to `OAUTH_RUNTIME_CONFIG` for `oauth-guard`.
+- OAuth settings can be entered directly or initialized with Local host gateway, Shared Docker network, and Production presets. Preset values remain editable before saving.
 - Secret values are masked in the UI and never returned by a public API.
 - Change `ADMIN_SESSION_SECRET`, `ADMIN_ENCRYPTION_KEY`, and `ADMIN_INTERNAL_TOKEN` before production deployment.
 
 The default seeder creates `abdeljalil@1122.academy` with temporary password `changeme_pasword`; first-login password replacement is enforced. Both seeders are idempotent.
 
 Brand source files live in `1122-assets/`. WorkAdventure remains the technical upstream base; compatibility-critical internal names are not product branding and remain unchanged.
+
+See [the P2P OAuth setup guide](../OAUTH-P2P.md) for endpoint values, Docker networking, production configuration, and callback troubleshooting.
