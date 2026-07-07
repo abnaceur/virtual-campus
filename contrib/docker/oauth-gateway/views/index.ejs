@@ -589,7 +589,7 @@
                     <strong>📋 OAuth Client Configuration:</strong>
                     <pre>Client ID:     <%= clientId %>
 API URL:       <%= apiUrl %>
-Redirect URI:  http://localhost:3002/oauth/callback
+Redirect URI:  <%= redirectUri || 'configured in admin' %>
 Scopes:        read, write, email
 Environment:   DEVELOPMENT</pre>
                 </div>

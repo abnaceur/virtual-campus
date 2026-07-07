@@ -321,7 +321,7 @@ export class IoSocketController {
                                         imageLogo: "/static/images/logo.png",
                                         code: "NEW_VERSION",
                                         details:
-                                            "A new version of WorkAdventure is available. Please refresh your window",
+                                            "A new version of 1122 Virtual Campus is available. Please refresh your window",
                                         canRetryManual: true,
                                         buttonTitle: "Refresh",
                                         timeToRetry: 999999,

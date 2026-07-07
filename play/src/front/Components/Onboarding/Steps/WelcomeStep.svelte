@@ -10,7 +10,7 @@
         skip: void;
     }>();
 
-    let worldName: string = gameManager.getCurrentGameScene()?.room?.roomName ?? "WorkAdventure";
+    let worldName: string = gameManager.getCurrentGameScene()?.room?.roomName ?? "1122 Virtual Campus";
 
     function handleNext() {
         dispatch("next");

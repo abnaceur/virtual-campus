@@ -1,0 +1,62 @@
+module.exports = function seedDefaultSettings(db, encrypt) {
+  const publicScheme = process.env.PUBLIC_URL_SCHEME || (process.env.SESSION_SECURE === "false" ? "http" : "https");
+  const publicDomain = process.env.DOMAIN || "play.1122.ae";
+  const redirectUri = process.env.OAUTH_REDIRECT_URI || `${publicScheme}://${publicDomain}/oauth/callback`;
+  const settings = [
+    ["SERVER_NAME", "1122 Virtual Campus", "string", "general", 0],
+    ["SERVER_MOTD", "Welcome to 1122 Virtual Campus", "string", "general", 0],
+    ["DOMAIN", "play.1122.ae", "string", "general", 0],
+    ["SERVER_ICON", "/static/images/1122/favicon.png", "string", "general", 0],
+    ["CONTACT_URL", "", "url", "general", 0],
+    ["ENVIRONMENT_MODE", process.env.NODE_ENV || "production", "string", "general", 0],
+    ["DEBUG_MODE", "false", "boolean", "monitoring", 0],
+    ["SECRET_KEY", process.env.SECRET_KEY || "", "string", "security", 1],
+    ["ACME_EMAIL", process.env.ACME_EMAIL || "", "string", "security", 0],
+    ["JITSI_URL", "meet.jit.si", "string", "video", 0],
+    ["JITSI_PRIVATE_MODE", "false", "boolean", "video", 0],
+    ["LIVEKIT_HOST", "", "url", "video", 0],
+    ["LIVEKIT_API_KEY", "", "string", "video", 1],
+    ["LIVEKIT_API_SECRET", "", "string", "video", 1],
+    ["BBB_URL", "", "url", "video", 0],
+    ["BBB_SECRET", "", "string", "video", 1],
+    ["STUN_SERVER", "", "string", "video", 0],
+    ["TURN_SERVER", "", "string", "video", 0],
+    ["TURN_USER", "", "string", "video", 1],
+    ["TURN_PASSWORD", "", "string", "video", 1],
+    ["ENABLE_MAP_EDITOR", "true", "boolean", "maps", 0],
+    ["START_ROOM_URL", "/_/global/maps.1122.ae/starter/map.json", "string", "maps", 0],
+    ["MAP_STORAGE_URL", "map-storage:50053", "string", "maps", 0],
+    ["PUBLIC_MAP_STORAGE_URL", "https://map-storage.1122.ae", "url", "maps", 0],
+    ["INTERNAL_MAP_STORAGE_URL", "http://map-storage:3000", "url", "maps", 0],
+    ["MAP_STORAGE_API_TOKEN", process.env.MAP_STORAGE_API_TOKEN || "", "string", "maps", 1],
+    ["ENABLE_CHAT", "true", "boolean", "chat", 0],
+    ["ENABLE_CHAT_UPLOAD", "true", "boolean", "chat", 0],
+    ["UPLOAD_MAX_FILESIZE", "10485760", "number", "chat", 0],
+    ["DISABLE_ANONYMOUS", "false", "boolean", "security", 0],
+    ["PROMETHEUS_AUTHORIZATION_TOKEN", "", "string", "monitoring", 1],
+    ["SENTRY_DSN_FRONT", "", "url", "monitoring", 1],
+    ["EXTERNAL_INTEGRATIONS_JSON", "{}", "json", "integrations", 0]
+  ];
+  const insert = db.prepare("INSERT OR IGNORE INTO settings (key, value, type, category, is_secret) VALUES (?, ?, ?, ?, ?)");
+  const transaction = db.transaction(() => settings.forEach((setting) => {
+    const [key, value, type, category, isSecret] = setting;
+    insert.run(key, isSecret ? encrypt(value) : value, type, category, isSecret);
+  }));
+  transaction();
+  const environmentClientId = process.env.OAUTH_CLIENT_ID || process.env.OPENID_CLIENT_ID || "";
+  const environmentClientSecret = process.env.OAUTH_CLIENT_SECRET || process.env.OPENID_CLIENT_SECRET || "";
+  const environmentEnabled = Boolean(environmentClientId && environmentClientSecret);
+  db.prepare(`INSERT OR IGNORE INTO oauth_client_config
+    (id, enabled, client_id, client_secret_encrypted, authorization_url, token_url, user_info_url, redirect_uri, scopes,
+     public_domain, session_domain, session_secure, login_page_title, login_button_label,
+     session_secret_encrypted)
+    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '1122 Virtual Campus', 'Login with 1122 Intranet', ?)`)
+    .run(environmentEnabled ? 1 : 0, environmentClientId || null, encrypt(environmentClientSecret),
+      process.env.OAUTH_AUTHORIZE_URL || "https://api.1122.ae/v1/oauth/authorize",
+      process.env.OAUTH_TOKEN_URL || "https://api.1122.ae/v1/oauth/token",
+      process.env.OAUTH_USERINFO_URL || "https://api.1122.ae/v1/oauth/userinfo",
+      redirectUri,
+      process.env.OAUTH_SCOPES || "openid profile email", publicDomain,
+      process.env.SESSION_DOMAIN || ".1122.ae", process.env.SESSION_SECURE === "false" ? 0 : 1,
+      encrypt(process.env.SESSION_SECRET || "change-this-oauth-session-secret"));
+};

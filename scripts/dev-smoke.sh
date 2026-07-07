@@ -23,7 +23,10 @@ check() {
   echo "$name ok ($code)"
 }
 
-check "play" "https://play.1122.localhost/ping" "200"
+check "play-login-disabled" "https://play.1122.localhost/ping" "503"
+check "admin" "https://admin.1122.localhost/health" "200"
+check "admin-login" "https://admin.1122.localhost/login" "200"
+check "oauth-guard" "https://play.1122.localhost/auth/health" "200"
 check "front" "https://front.1122.localhost" "200"
 check "api" "https://api.1122.localhost/ping" "200"
 check "map-storage-api" "https://map-storage.1122.localhost" "401"

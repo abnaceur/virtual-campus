@@ -125,7 +125,7 @@
 
         const config: Phaser.Types.Core.GameConfig = {
             type: mode,
-            title: "WorkAdventure",
+            title: "1122 Virtual Campus",
             scale: {
                 parent: gameDiv,
                 width: gameSize.width,

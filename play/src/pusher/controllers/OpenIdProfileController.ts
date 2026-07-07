@@ -61,7 +61,7 @@ export class OpenIdProfileController extends BaseHttpController {
                     <body>
                         <div class="container">
                             <section>
-                                <img src="${pictureUrl ? pictureUrl : "/static/images/logo-WA-min.png"}">
+                                <img src="${pictureUrl ? pictureUrl : "/static/images/1122/1122-logo.png"}" alt="1122">
                             </section>
                             <section>
                                 Profile validated by domain: <span style="font-weight: bold">${domain}</span>

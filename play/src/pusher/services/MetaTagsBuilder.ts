@@ -13,29 +13,28 @@ import { ADMIN_API_URL } from "../enums/EnvironmentVariable";
 import { adminService } from "./AdminService";
 
 export const MetaTagsDefaultValue: RequiredMetaTagsData = {
-    title: "WorkAdventure",
-    description:
-        "Organize your online event in WorkAdventure to recreate spontaneous social interactions. Connect, collaborate and have fun with your teammates and attendees.",
-    author: "WorkAdventure team",
-    provider: "WorkAdventure",
+    title: "1122 Virtual Campus",
+    description: "1122 Virtual Campus",
+    author: "1122 Academy",
+    provider: "1122",
     favIcons: [
         {
             rel: "icon",
             sizes: "512x512",
-            src: "/static/images/favicons/favicon-512x512.svg",
+            src: "/static/images/1122/favicon.png",
         },
     ],
     manifestIcons: [
         {
-            src: "/static/images/favicons/icon-512x512.png",
+            src: "/static/images/1122/favicon.png",
             sizes: "512x512",
             type: "image/png",
         },
     ],
-    appName: "WorkAdventure",
-    shortAppName: "WA",
+    appName: "1122 Virtual Campus",
+    shortAppName: "1122 Campus",
     themeColor: "#1B2A41",
-    cardImage: "https://workadventu.re/images/general/logo-og.png",
+    cardImage: "/static/images/1122/1122-logo.png",
 };
 
 export class MetaTagsBuilder {

@@ -156,7 +156,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         calendar: {
             title: "Kalender",
-            desc: "Hlejće swoje přichodne zetkanja a přidajće so jim direktnje z WorkAdventure.",
+            desc: "Hlejće swoje přichodne zetkanja a přidajće so jim direktnje z 1122 Virtual Campus.",
         },
         todolist: {
             title: "Lisćina nadawkow",

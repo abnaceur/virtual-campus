@@ -210,9 +210,9 @@ export class FrontController extends BaseHttpController {
             debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
             res.json({
                 domain: process.env.PUSHER_URL,
-                name: process.env.SERVER_NAME || "WorkAdventure Server",
-                motd: process.env.SERVER_MOTD || "A WorkAdventure Server",
-                icon: process.env.SERVER_ICON || process.env.PUSHER_URL + "/static/images/favicons/icon-512x512.png",
+                name: process.env.SERVER_NAME || "1122 Virtual Campus",
+                motd: process.env.SERVER_MOTD || "Welcome to 1122 Virtual Campus",
+                icon: process.env.SERVER_ICON || process.env.PUSHER_URL + "/static/images/1122/favicon.png",
                 version: version + (process.env.NODE_ENV !== "production" ? "-dev" : ""),
             });
             return;

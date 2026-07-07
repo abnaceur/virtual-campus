@@ -3,7 +3,7 @@ import { z } from "zod";
 export const isModalEvent = z.object({
     src: z.string(),
     allow: z.string().optional().nullable().default(null),
-    title: z.string().optional().default("WorkAdventure modal iframe"),
+    title: z.string().optional().default("1122 Virtual Campus"),
     position: z.enum(["right", "left", "center"]).optional().default("right"),
     allowApi: z.boolean().optional().default(false),
     allowFullScreen: z.boolean().optional().default(true),

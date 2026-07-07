@@ -17,7 +17,7 @@ export class SwaggerController extends BaseHttpController {
                 swaggerDefinition: {
                     openapi: "3.0.0",
                     info: {
-                        title: "WorkAdventure Pusher",
+                        title: "1122 Virtual Campus API",
                         version: "1.0.0",
                     },
                 },
@@ -34,10 +34,10 @@ export class SwaggerController extends BaseHttpController {
                     swagger: "2.0",
                     //openapi: "3.0.0",
                     info: {
-                        title: "WorkAdventure Pusher",
+                        title: "1122 Virtual Campus API",
                         version: "1.0.0",
                         description:
-                            "This is a documentation about the endpoints called by the pusher. \n You can find out more about WorkAdventure on [github](https://github.com/thecodingmachine/workadventure).",
+                            "API documentation for the 1122 Virtual Campus client services. The platform is based on the WorkAdventure upstream project.",
                         contact: {
                             email: "hello@workadventu.re",
                         },

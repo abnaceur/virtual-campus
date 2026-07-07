@@ -9,7 +9,7 @@
         next: void;
     }>();
 
-    const worldName = gameManager.getCurrentGameScene()?.room?.roomName ?? "WorkAdventure";
+    const worldName = gameManager.getCurrentGameScene()?.room?.roomName ?? "1122 Virtual Campus";
 
     function handleNext() {
         dispatch("next");

@@ -1,7 +1,7 @@
 export const defaultOptions = {
-    icon: "/static/images/logo-WA-min.png",
-    image: "/static/images/logo-WA-min.png",
-    badge: "/static/images/logo-WA-min.png",
+    icon: "/static/images/1122/favicon.png",
+    image: "/static/images/1122/1122-logo.png",
+    badge: "/static/images/1122/favicon.png",
 };
 
 export interface NotificationWA {

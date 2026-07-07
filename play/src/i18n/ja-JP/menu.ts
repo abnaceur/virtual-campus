@@ -56,7 +56,7 @@ const menu: DeepPartial<Translation["menu"]> = {
         privacySettings: {
             title: "離席モード",
             explanation:
-                "ブラウザの WorkAdventure タブが表示されていない間、WorkAdventure は離席モードに切り替わります。",
+                "ブラウザの 1122 Virtual Campus タブが表示されていない間、1122 Virtual Campus は離席モードに切り替わります。",
             cameraToggle: "離席モードでカメラをアクティブに保つ",
             microphoneToggle: "離席モードでマイクをアクティブに保つ",
         },
@@ -105,7 +105,7 @@ const menu: DeepPartial<Translation["menu"]> = {
         gettingStarted: {
             title: "入門",
             description:
-                "WorkAdventure を使用すると、他のユーザと自然にコミュニケーションできるオンラインスペースを作成することができます",
+                "1122 Virtual Campus を使用すると、他のユーザと自然にコミュニケーションできるオンラインスペースを作成することができます",
         },
         createMap: {
             title: "マップを作成します",

@@ -11,6 +11,8 @@ Use [`docker-compose.prod.yaml`](./docker-compose.prod.yaml) only for deployment
 ## What this stack runs
 
 - Traefik at `https://traefik.1122.localhost`
+- 1122 Admin Space at `https://admin.1122.localhost`
+- Client-facing OAuth guard configured by the Admin Space
 - Source-mounted `play`, `back`, `map-storage`, `uploader`, and `messages` services
 - Redis and icon service
 - A local `maps` host for `START_ROOM_URL=/_/global/maps.1122.localhost/starter/map.json`
@@ -63,6 +65,7 @@ Use this after base image changes or when you want all containers recreated:
 ## Local URLs
 
 - `https://play.1122.localhost`
+- `https://admin.1122.localhost`
 - `https://front.1122.localhost`
 - `https://api.1122.localhost`
 - `https://room-api.1122.localhost`
@@ -77,7 +80,17 @@ Port `80` stays enabled only to redirect local HTTP requests to HTTPS.
 
 ## Authentication
 
-The local development stack does not include OAuth. `play.1122.localhost` is exposed directly through Traefik for local feature development.
+The Admin Space has its own local authentication and never redirects administrators to 1122 Intranet. The idempotent development/production seeder creates:
+
+- email: `abdeljalil@1122.academy`
+- temporary password: `changeme_pasword`
+- role: `SUPER_ADMIN`
+
+The account must set a new password on first login.
+
+Campus user authentication is separate. OAuth is disabled initially, so the public campus displays a branded login-disabled page. Sign in to the Admin Space, open **Intranet OAuth**, enter the client created in 1122 Gateway, and enable it. The guard reads the generated runtime configuration and falls back to environment variables for production compatibility. Restart `oauth-guard` only when changing its session secret.
+
+Successful Intranet logins create or update the user's campus profile. A blocked or inactive campus user cannot enter the campus.
 
 ## Local HTTPS
 
@@ -99,7 +112,7 @@ The development stack includes a local Jitsi deployment that follows the officia
 - `jicofo`
 - `jvb`
 
-WorkAdventure is configured with:
+1122 Virtual Campus is configured with:
 
 - `JITSI_URL=meet.1122.localhost`
 - `JITSI_PRIVATE_MODE=false`
@@ -114,4 +127,13 @@ The WebRTC media bridge still needs UDP on port `10000`, so `jvb` publishes `100
 - `back` source: [back](/home/abn/project/1122-virtual-campus/back)
 - `map-storage` source: [map-storage](/home/abn/project/1122-virtual-campus/map-storage)
 - `uploader` source: [uploader](/home/abn/project/1122-virtual-campus/uploader)
+- Admin Space source: `contrib/docker/admin-space`
+- Client OAuth guard source: `contrib/docker/oauth-gateway`
+- Brand source assets: `1122-assets`
 Because the repository is mounted into the containers, code changes are picked up by the development processes running inside `play`, `back`, `map-storage`, `uploader`, and `messages`.
+
+## Branding and upstream compatibility
+
+Visible product branding is 1122. Browser metadata, the client login/loading views, OAuth pages, error pages, favicons, and Admin Space use assets copied from `1122-assets/`.
+
+The codebase remains a WorkAdventure fork. Internal package names, imports, protocol names, upstream Docker images, compatibility identifiers, licences, and documentation that explains the upstream base intentionally retain their technical names.

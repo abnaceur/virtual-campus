@@ -1,0 +1,17 @@
+# 1122 Virtual Campus Admin Space
+
+This service provides local administrator authentication and management for campus users, administrator accounts, maps, OAuth client configuration, platform settings, and audit logs.
+
+It is deliberately separate from client authentication: administrators use local hashed credentials; students and other campus users authenticate through the OAuth client configured in 1122 Gateway.
+
+## Data and secrets
+
+- SQLite data is stored at `ADMIN_DB_PATH`.
+- OAuth client and session secrets are encrypted with `ADMIN_ENCRYPTION_KEY`.
+- A generated OAuth runtime file is written to `OAUTH_RUNTIME_CONFIG` for `oauth-guard`.
+- Secret values are masked in the UI and never returned by a public API.
+- Change `ADMIN_SESSION_SECRET`, `ADMIN_ENCRYPTION_KEY`, and `ADMIN_INTERNAL_TOKEN` before production deployment.
+
+The default seeder creates `abdeljalil@1122.academy` with temporary password `changeme_pasword`; first-login password replacement is enforced. Both seeders are idempotent.
+
+Brand source files live in `1122-assets/`. WorkAdventure remains the technical upstream base; compatibility-critical internal names are not product branding and remain unchanged.

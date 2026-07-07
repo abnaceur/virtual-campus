@@ -25,6 +25,46 @@ services:
     networks:
       - internal
 
+  admin-space:
+    build:
+      context: ./admin-space
+    environment:
+      - NODE_ENV=production
+      - PORT=3003
+      - ADMIN_DB_PATH=/app/data/admin.sqlite
+      - OAUTH_RUNTIME_CONFIG=/runtime/oauth-config.json
+      - ADMIN_SESSION_SECRET=${ADMIN_SESSION_SECRET}
+      - ADMIN_ENCRYPTION_KEY=${ADMIN_ENCRYPTION_KEY}
+      - ADMIN_INTERNAL_TOKEN=${ADMIN_INTERNAL_TOKEN}
+      - SECRET_KEY=${SECRET_KEY}
+      - MAP_STORAGE_API_TOKEN=${MAP_STORAGE_API_TOKEN:-${SECRET_KEY}}
+      - DOMAIN=${DOMAIN}
+      - SESSION_SECRET=${SESSION_SECRET}
+      - SESSION_DOMAIN=${SESSION_DOMAIN:-.1122.ae}
+      - SESSION_SECURE=true
+      - OAUTH_CLIENT_ID=${OPENID_CLIENT_ID}
+      - OAUTH_CLIENT_SECRET=${OPENID_CLIENT_SECRET}
+      - OAUTH_AUTHORIZE_URL=https://api.1122.ae/v1/oauth/authorize
+      - OAUTH_TOKEN_URL=https://api.1122.ae/v1/oauth/token
+      - OAUTH_USERINFO_URL=https://api.1122.ae/v1/oauth/userinfo
+      - OAUTH_REDIRECT_URI=https://${DOMAIN}/oauth/callback
+      - ADMIN_SESSION_SECURE=true
+      - CAMPUS_URL=https://${DOMAIN}
+      - MAP_STORAGE_HEALTH_URL=https://${DOMAIN}/map-storage
+    volumes:
+      - admin-data:/app/data
+      - oauth-runtime:/runtime
+    networks:
+      - internal
+      - web
+    restart: unless-stopped
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.admin.rule=Host(`${ADMIN_DOMAIN:-admin.1122.ae}`)
+      - traefik.http.routers.admin.entrypoints=websecure
+      - traefik.http.routers.admin.tls.certresolver=letsencrypt
+      - traefik.http.services.admin.loadbalancer.server.port=3003
+
   oauth-guard:
     image: node:18-alpine
     container_name: oauth-guard
@@ -32,6 +72,7 @@ services:
 
     volumes:
       - ./oauth-gateway:/app
+      - oauth-runtime:/runtime:ro
 
     environment:
       - NODE_ENV=production
@@ -46,6 +87,9 @@ services:
       - DOMAIN=play.1122.ae
       - SESSION_DOMAIN=.1122.ae
       - SESSION_SECURE=true
+      - OAUTH_RUNTIME_CONFIG=/runtime/oauth-config.json
+      - ADMIN_INTERNAL_URL=http://admin-space:3003
+      - ADMIN_INTERNAL_TOKEN=${ADMIN_INTERNAL_TOKEN}
 
     command: sh -c "npm install && node server.js"
 
@@ -54,6 +98,9 @@ services:
       - web
 
     restart: unless-stopped
+
+    depends_on:
+      - admin-space
 
     labels:
       - traefik.enable=true
@@ -197,5 +244,7 @@ networks:
     external: true
 
 volumes:
+  admin-data:
+  oauth-runtime:
   redisdata:
   map-storage-data:

@@ -666,7 +666,7 @@ export class GameScene extends DirtyScene {
             }
             if (!("image" in tileset)) {
                 throw new Error(
-                    `Tilesets made of a collection of images are not supported in WorkAdventure in the Tiled map "${this.mapUrlFile}".`
+                    `Tilesets made of a collection of images are not supported in 1122 Virtual Campus in the Tiled map "${this.mapUrlFile}".`
                 );
             }
             const tilesetImage = this.Map.addTilesetImage(
@@ -4025,7 +4025,7 @@ ${escapedMessage}
                 type: "error",
                 code: "USER_BANNED",
                 title: "BANNED",
-                subtitle: "You were banned from WorkAdventure",
+                subtitle: "You were blocked from 1122 Virtual Campus",
                 details: "If you want more information, you may contact us at: hello@workadventu.re",
             })
         );

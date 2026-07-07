@@ -56,7 +56,7 @@ const menu: DeepPartial<Translation["menu"]> = {
         privacySettings: {
             title: "Modalità assente",
             explanation:
-                'Quando la scheda WorkAdventure nel tuo browser non è visibile, WorkAdventure passa alla modalità "assente"',
+                'Quando la scheda 1122 Virtual Campus nel tuo browser non è visibile, 1122 Virtual Campus passa alla modalità "assente"',
             cameraToggle: 'Mantieni la fotocamera attiva in modalità "assente"',
             microphoneToggle: 'Mantieni il microfono attivo in modalità "assente"',
         },
@@ -105,7 +105,7 @@ const menu: DeepPartial<Translation["menu"]> = {
         gettingStarted: {
             title: "Iniziare",
             description:
-                "WorkAdventure ti permette di creare uno spazio online per comunicare spontaneamente con gli altri. E tutto inizia con la creazione del tuo spazio. Scegli tra una vasta selezione di mappe prefabbricate dal nostro team.",
+                "1122 Virtual Campus ti permette di creare uno spazio online per comunicare spontaneamente con gli altri. E tutto inizia con la creazione del tuo spazio. Scegli tra una vasta selezione di mappe prefabbricate dal nostro team.",
         },
         createMap: {
             title: "Crea la tua mappa",

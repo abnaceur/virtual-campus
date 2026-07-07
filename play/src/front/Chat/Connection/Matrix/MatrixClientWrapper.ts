@@ -208,7 +208,7 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
                 "m.login.token",
                 {
                     token: loginToken,
-                    initial_device_display_name: "WorkAdventure",
+                    initial_device_display_name: "1122 Virtual Campus",
                 }
             );
 

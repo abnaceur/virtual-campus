@@ -25,6 +25,7 @@ print_urls() {
   cat <<'EOF'
 Local development URLs:
   https://play.1122.localhost
+  https://admin.1122.localhost
   https://front.1122.localhost
   https://api.1122.localhost
   https://room-api.1122.localhost
@@ -36,6 +37,7 @@ Local development URLs:
   https://traefik.1122.localhost
 
 HTTP on port 80 redirects to HTTPS.
+Client login is disabled until its 1122 Gateway OAuth client is configured in the Admin Space.
 The first browser visit will warn about the local self-signed certificate unless you trust contrib/docker/certs/dev-cert.pem.
 EOF
 }

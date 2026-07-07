@@ -157,7 +157,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         calendar: {
             title: "Kalender",
-            desc: "Bekijk je aanstaande vergaderingen en doe er direct vanuit WorkAdventure aan mee.",
+            desc: "Bekijk je aanstaande vergaderingen en doe er direct vanuit 1122 Virtual Campus aan mee.",
         },
         todolist: {
             title: "Takenlijst",

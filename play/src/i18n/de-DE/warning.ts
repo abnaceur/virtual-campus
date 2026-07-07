@@ -38,26 +38,26 @@ const warning: DeepPartial<Translation["warning"]> = {
     },
     browserNotSupported: {
         title: "😢 Browser wird nicht unterstützt",
-        message: "Ihr Browser ({browserName}) wird von WorkAdventure nicht mehr unterstützt.",
+        message: "Ihr Browser ({browserName}) wird von 1122 Virtual Campus nicht mehr unterstützt.",
         description:
-            "Ihr Browser ist zu alt, um WorkAdventure auszuführen. Bitte aktualisieren Sie ihn auf die neueste Version, um fortzufahren.",
+            "Ihr Browser ist zu alt, um 1122 Virtual Campus auszuführen. Bitte aktualisieren Sie ihn auf die neueste Version, um fortzufahren.",
         whatToDo: "Was können Sie tun?",
         option1: "{browserName} auf die neueste Version aktualisieren",
-        option2: "WorkAdventure verlassen und einen anderen Browser verwenden",
+        option2: "1122 Virtual Campus verlassen und einen anderen Browser verwenden",
         updateBrowser: "Browser aktualisieren",
         leave: "Verlassen",
     },
     pwaInstall: {
-        title: "WorkAdventure installieren",
+        title: "1122 Virtual Campus installieren",
         description:
             "Installieren Sie die App für ein besseres Erlebnis: schnelleres Laden, schneller Zugriff und App-ähnliche Nutzung.",
         descriptionIos:
-            "Fügen Sie WorkAdventure zum Home-Bildschirm hinzu für ein besseres Erlebnis und schnellen Zugriff.",
+            "Fügen Sie 1122 Virtual Campus zum Home-Bildschirm hinzu für ein besseres Erlebnis und schnellen Zugriff.",
         iosStepsTitle: "So installieren Sie",
         iosStep1: "Tippen Sie auf die Teilen-Schaltfläche (Quadrat mit Pfeil) unten in Safari.",
         iosStep2: "Scrollen Sie nach unten und tippen Sie auf „Zum Home-Bildschirm“.",
         iosStep3: "Tippen Sie auf „Hinzufügen“, um zu bestätigen.",
-        install: "WorkAdventure Web-App installieren",
+        install: "1122 Virtual Campus Web-App installieren",
         installing: "Wird installiert…",
         skip: "Im Browser fortfahren",
         continue: "Im Browser fortfahren",

@@ -1,9 +1,8 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
     import { LL } from "../../../i18n/i18n-svelte";
-    import logoImg from "../images/logo.svg";
+    import logoImg from "../images/1122-logo.png";
     import bgMap from "../images/map-exemple.png";
-    import poweredByWorkAdventureImg from "../images/Powered_By_WorkAdventure_Big.png";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { analyticsClient } from "../../Administration/AnalyticsClient";
     import {
@@ -131,12 +130,6 @@
             </button>
         </div>
     </div>
-
-    {#if logo !== logoImg && gameManager.currentStartedRoom.showPoweredBy !== false}
-        <section class="text-right flex powered-by justify-center items-end pb-4">
-            <img draggable="false" src={poweredByWorkAdventureImg} alt="Powered by WorkAdventure" class="h-14" />
-        </section>
-    {/if}
 </div>
 
 <div
