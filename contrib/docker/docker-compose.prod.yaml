@@ -44,9 +44,10 @@ services:
       - SESSION_SECURE=true
       - OAUTH_CLIENT_ID=${OPENID_CLIENT_ID}
       - OAUTH_CLIENT_SECRET=${OPENID_CLIENT_SECRET}
-      - OAUTH_AUTHORIZE_URL=https://api.1122.ae/v1/oauth/authorize
-      - OAUTH_TOKEN_URL=https://api.1122.ae/v1/oauth/token
-      - OAUTH_USERINFO_URL=https://api.1122.ae/v1/oauth/userinfo
+      - OAUTH_AUTHORIZE_API_URL=${OAUTH_AUTHORIZE_API_URL:-https://api.1122.ae/v1/oauth/authorize}
+      - OAUTH_TOKEN_URL=${OAUTH_TOKEN_URL:-https://api.1122.ae/v1/oauth/token}
+      - OAUTH_USERINFO_URL=${OAUTH_USERINFO_URL:-https://api.1122.ae/v1/oauth/userinfo}
+      - OAUTH_SCOPES=${OAUTH_SCOPES:-openid profile email}
       - OAUTH_REDIRECT_URI=https://${DOMAIN}/oauth/callback
       - ADMIN_SESSION_SECURE=true
       - CAMPUS_URL=https://${DOMAIN}
@@ -80,9 +81,10 @@ services:
       - SESSION_SECRET=${SESSION_SECRET}
       - OAUTH_CLIENT_ID=${OPENID_CLIENT_ID}
       - OAUTH_CLIENT_SECRET=${OPENID_CLIENT_SECRET}
-      - OAUTH_AUTHORIZE_URL=https://intra.1122.ae/login
-      - OAUTH_TOKEN_URL=https://api.1122.ae/v1/oauth/token
-      - OAUTH_USERINFO_URL=https://api.1122.ae/v1/oauth/userinfo
+      - OAUTH_AUTHORIZE_API_URL=${OAUTH_AUTHORIZE_API_URL:-https://api.1122.ae/v1/oauth/authorize}
+      - OAUTH_TOKEN_URL=${OAUTH_TOKEN_URL:-https://api.1122.ae/v1/oauth/token}
+      - OAUTH_USERINFO_URL=${OAUTH_USERINFO_URL:-https://api.1122.ae/v1/oauth/userinfo}
+      - OAUTH_SCOPES=${OAUTH_SCOPES:-openid profile email}
       - OAUTH_REDIRECT_URI=https://play.1122.ae/oauth/callback
       - DOMAIN=play.1122.ae
       - SESSION_DOMAIN=.1122.ae

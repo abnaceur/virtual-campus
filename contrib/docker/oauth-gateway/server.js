@@ -29,7 +29,7 @@ function environmentConfig() {
     enabled: envBoolean(process.env.OAUTH_ENABLED, Boolean(process.env.OAUTH_CLIENT_ID || process.env.OPENID_CLIENT_ID)),
     client_id: process.env.OAUTH_CLIENT_ID || process.env.OPENID_CLIENT_ID || "",
     client_secret: process.env.OAUTH_CLIENT_SECRET || process.env.OPENID_CLIENT_SECRET || "",
-    authorization_url: process.env.OAUTH_AUTHORIZE_URL || "https://api.1122.ae/v1/oauth/authorize",
+    authorization_url: process.env.OAUTH_AUTHORIZE_API_URL || process.env.OAUTH_AUTHORIZE_URL || "https://api.1122.ae/v1/oauth/authorize",
     token_url: process.env.OAUTH_TOKEN_URL || "https://api.1122.ae/v1/oauth/token",
     user_info_url: process.env.OAUTH_USERINFO_URL || "https://api.1122.ae/v1/oauth/userinfo",
     redirect_uri: process.env.OAUTH_REDIRECT_URI || derivedRedirectUri(),
@@ -89,7 +89,7 @@ function oauthFailure(req, res, step, message, details = {}) {
   delete sanitized.password;
   delete sanitized.code_verifier;
   console.error(`[oauth-gateway] ${step}: ${message}`, sanitized);
-  return res.redirect(publicUrl(`/error?message=${encodeURIComponent(message)}`));
+  return res.redirect(publicUrl(`/error?error=${encodeURIComponent(message)}`));
 }
 function publicUrl(pathname = "") {
   const current = config();
@@ -135,14 +135,15 @@ app.get("/auth/login", (req, res) => {
   const current = config();
   if (!current.enabled || !current.client_id) return res.redirect(publicUrl("/auth/login-page"));
   const state = crypto.randomBytes(24).toString("hex");
-  const verifier = crypto.randomBytes(48).toString("base64url");
-  const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+  const codeVerifier = crypto.randomBytes(48).toString("base64url");
+  const codeChallenge = crypto.createHash("sha256").update(codeVerifier).digest("base64url");
   const redirect = String(req.query.redirect || "/");
   const redirectUri = normalizeRedirectUri(current.redirect_uri, derivedRedirectUri());
   pkceStore.set(state, {
-    verifier,
+    codeVerifier,
     redirect,
-    redirect_uri: redirectUri,
+    createdAt: Date.now(),
+    redirectUrl: redirectUri,
     scopes: current.scopes,
     expires: Date.now() + 10 * 60 * 1000
   });
@@ -152,28 +153,28 @@ app.get("/auth/login", (req, res) => {
     redirect_uri: redirectUri,
     scope: current.scopes,
     state,
-    code_challenge: challenge,
+    code_challenge: codeChallenge,
     code_challenge_method: "S256"
   });
   res.redirect(`${current.authorization_url}${current.authorization_url.includes("?") ? "&" : "?"}${query}`);
 });
 app.get("/oauth/callback", async (req, res) => {
   const current = config();
-  if (req.query.error) return oauthFailure(req, res, "callback_error", `Authentication with 1122 Intranet failed: ${req.query.error_description || req.query.error}`, {
-    error: req.query.error,
-    error_description: req.query.error_description
+  const { code, state, error, error_description } = req.query;
+  if (error) return oauthFailure(req, res, "callback_error", `Authentication with 1122 Intranet failed: ${error_description || error}`, {
+    error,
+    error_description
   });
-  if (!req.query.code) return oauthFailure(req, res, "callback_missing_code", "Authentication with 1122 Intranet failed: callback did not include an authorization code.");
-  if (!req.query.state) return oauthFailure(req, res, "callback_missing_state", "Authentication with 1122 Intranet failed: callback did not include a state value.");
-  const pending = pkceStore.get(String(req.query.state || ""));
+  if (!code || !state) return oauthFailure(req, res, "callback_missing_params", "Missing OAuth callback parameters", { code: Boolean(code), state: Boolean(state) });
+  const pending = pkceStore.get(String(state || ""));
   if (!pending) return oauthFailure(req, res, "callback_state_mismatch", "Authentication with 1122 Intranet failed: state mismatch or expired login request.");
   if (pending.expires < Date.now()) {
-    pkceStore.delete(String(req.query.state));
+    pkceStore.delete(String(state));
     return oauthFailure(req, res, "callback_expired", "Authentication with 1122 Intranet failed: the login request expired. Please try again.");
   }
-  pkceStore.delete(String(req.query.state));
+  pkceStore.delete(String(state));
   try {
-    const redirectUri = normalizeRedirectUri(pending.redirect_uri || current.redirect_uri, derivedRedirectUri());
+    const redirectUri = normalizeRedirectUri(pending.redirectUrl || current.redirect_uri, derivedRedirectUri());
     if (current.redirect_uri && current.redirect_uri !== redirectUri) {
       console.warn("[oauth-gateway] redirect_uri mismatch between runtime config and login state; using login state value", {
         configured_redirect_uri: current.redirect_uri,
@@ -183,9 +184,9 @@ app.get("/oauth/callback", async (req, res) => {
     const tokenBody = new URLSearchParams({
       grant_type: "authorization_code",
       client_id: current.client_id,
-      code: String(req.query.code),
+      code: String(code),
       redirect_uri: redirectUri,
-      code_verifier: pending.verifier
+      code_verifier: pending.codeVerifier
     });
     if (current.client_secret) tokenBody.set("client_secret", current.client_secret);
     const tokenResponse = await axios.post(current.token_url, tokenBody.toString(), {
@@ -272,7 +273,7 @@ app.get("/oauth/callback", async (req, res) => {
 app.get("/api/current-user", (req, res) => req.session.user_data ? res.json({ ...req.session.user_data, status: req.session.user_status }) : res.sendStatus(401));
 app.get("/debug/session", (req, res) => res.json({ authenticated: Boolean(req.session.user_data), user: req.session.user_data || null, oauthEnabled: Boolean(config().enabled) }));
 app.get("/logout", (req, res) => req.session.destroy(() => res.redirect(publicUrl("/auth/login-page"))));
-app.get("/error", (req, res) => res.status(400).send(brandedPage("Login error", `<h1>We could not sign you in</h1><p class="error">${h(req.query.message || "An unexpected authentication error occurred.")}</p><a class="button" href="/auth/login-page">Return to 1122 login</a>`)));
+app.get("/error", (req, res) => res.status(400).send(brandedPage("Login error", `<h1>We could not sign you in</h1><p class="error">${h(req.query.message || req.query.error || "An unexpected authentication error occurred.")}</p><a class="button" href="/auth/login-page">Return to 1122 login</a>`)));
 app.get("/", (req, res) => res.redirect(req.session.user_data ? publicUrl("/") : "/auth/login-page"));
 
 setInterval(() => { const now = Date.now(); for (const [key, value] of pkceStore) if (value.expires < now) pkceStore.delete(key); }, 60_000).unref();

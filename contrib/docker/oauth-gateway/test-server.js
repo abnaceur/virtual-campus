@@ -17,7 +17,10 @@ function listen(server) {
 }
 
 function close(server) {
-  return new Promise((resolve) => server.close(resolve));
+  return new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections?.();
+  });
 }
 
 function request(url, options = {}) {
@@ -57,6 +60,7 @@ async function startProviderHarness({ tokenStatus = 200, tokenBody = { access_to
       const body = Buffer.concat(chunks).toString("utf8");
       if (url.pathname === "/v1/oauth/authorize") {
         state.authUrl = url;
+        state.expectedRedirectUri = url.searchParams.get("redirect_uri");
         const callback = new URL(url.searchParams.get("redirect_uri"));
         callback.searchParams.set("code", "auth-code-1");
         callback.searchParams.set("state", String(url.searchParams.get("state") || ""));
@@ -70,6 +74,7 @@ async function startProviderHarness({ tokenStatus = 200, tokenBody = { access_to
         const parsed = querystring.parse(body);
         assert.equal(parsed.grant_type, "authorization_code");
         assert.equal(parsed.code, "auth-code-1");
+        assert.equal(parsed.redirect_uri, state.expectedRedirectUri);
         res.statusCode = tokenStatus;
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify(tokenBody));
@@ -140,6 +145,7 @@ test("authorize URL is code-only and callback establishes a session", async (t) 
   assert.equal(authorizeUrl.searchParams.get("scope"), "openid profile email");
   assert.equal(authorizeUrl.searchParams.get("code_challenge_method"), "S256");
   assert.equal(authorizeUrl.searchParams.get("state").length > 0, true);
+  assert.equal(authorizeUrl.searchParams.has("session_id"), false);
   assert.equal(authorizeUrl.searchParams.has("access_token"), false);
 
   const authorizeResponse = await request(authorizeUrl.toString());
@@ -184,7 +190,8 @@ test("callback without code reports a clear failure", async (t) => {
 
   const response = await request(`http://127.0.0.1:${gatewayPort}/oauth/callback?state=missing`);
   assert.equal(response.status, 302);
-  assert.match(response.headers.get("location"), /callback%20did%20not%20include%20an%20authorization%20code/);
+  const errorUrl = new URL(response.headers.get("location"));
+  assert.match(errorUrl.searchParams.get("error"), /Missing OAuth callback parameters|callback did not include an authorization code/);
 });
 
 test("token endpoint errors are reported clearly", async (t) => {
@@ -253,5 +260,5 @@ test("userinfo without email is rejected clearly", async (t) => {
   const callback = await request(authorizeResponse.headers.get("location"));
   assert.equal(callback.status, 302);
   const errorUrl = new URL(callback.headers.get("location"));
-  assert.match(errorUrl.searchParams.get("message"), /did not return an email address/);
+  assert.match(errorUrl.searchParams.get("error"), /did not return an email address/);
 });

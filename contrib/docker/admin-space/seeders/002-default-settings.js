@@ -52,7 +52,7 @@ module.exports = function seedDefaultSettings(db, encrypt) {
      session_secret_encrypted)
     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '1122 Virtual Campus', 'Login with 1122 Intranet', ?)`)
     .run(environmentEnabled ? 1 : 0, environmentClientId || null, encrypt(environmentClientSecret),
-      process.env.OAUTH_AUTHORIZE_URL || "https://api.1122.ae/v1/oauth/authorize",
+      process.env.OAUTH_AUTHORIZE_API_URL || process.env.OAUTH_AUTHORIZE_URL || "https://api.1122.ae/v1/oauth/authorize",
       process.env.OAUTH_TOKEN_URL || "https://api.1122.ae/v1/oauth/token",
       process.env.OAUTH_USERINFO_URL || "https://api.1122.ae/v1/oauth/userinfo",
       redirectUri,
