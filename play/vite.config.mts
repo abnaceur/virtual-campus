@@ -18,8 +18,9 @@ export default defineConfig(({ mode }) => {
             host: "0.0.0.0",
             port: 8080,
             hmr: {
-                // workaround for development in docker
-                clientPort: 80,
+                protocol: "wss",
+                host: "front.1122.localhost",
+                clientPort: 443,
             },
             watch: {
                 ignored: ["./src/pusher"],
