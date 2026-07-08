@@ -486,6 +486,69 @@ export const EnvironmentVariables = z.object({
         .describe(
             "Virtual background transformer engine: 'tasks-vision' (GPU-accelerated, experimental) or 'selfie-segmentation' (CPU-based, stable). Currently defaults to 'selfie-segmentation'; 'tasks-vision' is intended as the future default once considered stable."
         ),
+    VC_ADMIN_ENABLED: BoolAsString.optional()
+        .transform((val) => toBool(val, true))
+        .describe("Enable the 1122 virtual campus admin API."),
+    VC_ANALYTICS_ENABLED: BoolAsString.optional()
+        .transform((val) => toBool(val, true))
+        .describe("Enable 1122 virtual campus attendance and interaction analytics."),
+    VC_ANALYTICS_DB_URL: z
+        .string()
+        .optional()
+        .transform(emptyStringToUndefined)
+        .describe("Database URL for durable 1122 analytics storage."),
+    VC_ANALYTICS_RETENTION_DAYS: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 180))
+        .describe("Retention period in days for detailed 1122 analytics events."),
+    VC_ANALYTICS_HASH_SECRET: z
+        .string()
+        .optional()
+        .transform((val) => val || process.env.SECRET_KEY || "dev-1122-analytics-hash-secret")
+        .describe("Secret used to hash IP addresses and user agents for 1122 analytics."),
+    VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 30))
+        .describe("Minimum seconds between sampled movement analytics events."),
+    VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 320))
+        .describe("Minimum movement distance in pixels before recording a movement analytics event."),
+    VC_ANALYTICS_BATCH_SIZE: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 100))
+        .describe("Batch size for asynchronous 1122 interaction analytics writes."),
+    VC_ANALYTICS_FLUSH_INTERVAL_MS: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 2000))
+        .describe("Flush interval for asynchronous 1122 interaction analytics writes."),
+    VC_ANALYTICS_MAX_QUEUE_SIZE: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 10000))
+        .describe("Maximum queued 1122 interaction analytics events before dropping low-priority events."),
+    VC_ANALYTICS_CAPTURE_INTERACTIONS: BoolAsString.optional()
+        .transform((val) => toBool(val, true))
+        .describe("Capture 1122 user interaction events."),
+    VC_ANALYTICS_CAPTURE_MOVEMENT: BoolAsString.optional()
+        .transform((val) => toBool(val, true))
+        .describe("Capture sampled 1122 movement events."),
+    VC_STAFF_BADGE_ENABLED: BoolAsString.optional()
+        .transform((val) => toBool(val, true))
+        .describe("Enable staff badge metadata for users with the staff tag."),
+    VC_STAFF_BADGE_LABEL: z
+        .string()
+        .optional()
+        .transform((val) => val || "staff")
+        .describe("Staff badge label."),
+    VC_STAFF_BADGE_BACKGROUND: z
+        .string()
+        .optional()
+        .transform((val) => val || "#0057B8")
+        .describe("Staff badge background color."),
+    VC_STAFF_BADGE_TEXT: z
+        .string()
+        .optional()
+        .transform((val) => val || "#FFFFFF")
+        .describe("Staff badge text color."),
+    VC_REPORT_TIMEZONE: z
+        .string()
+        .optional()
+        .transform((val) => val || "Asia/Dubai")
+        .describe("1122 report timezone."),
 });
 
 export type EnvironmentVariables = z.infer<typeof EnvironmentVariables>;

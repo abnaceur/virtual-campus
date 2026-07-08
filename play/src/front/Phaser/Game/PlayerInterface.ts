@@ -13,6 +13,7 @@ export interface PlayerInterface {
     availabilityStatus: AvailabilityStatus;
     color?: string | null;
     outlineColor?: number;
+    tags?: string[];
     isLogged?: boolean;
     chatID?: string;
     sayMessage?: SayMessage;

@@ -69,4 +69,12 @@ export type SocketData = {
     queryAbortControllers: Map<number, AbortController>;
     canRecord: boolean;
     keepAliveInterval: NodeJS.Timeout | undefined;
+    analyticsSessionId?: string;
+    analyticsJoinAt?: Date;
+    lastAnalyticsHeartbeatAt?: Date;
+    lastKnownPosition?: { x: number; y: number };
+    lastAnalyticsMovementAt?: Date;
+    lastAnalyticsMovementPosition?: { x: number; y: number };
+    lastKnownArea?: string;
+    lastKnownSpaceNames?: string[];
 };

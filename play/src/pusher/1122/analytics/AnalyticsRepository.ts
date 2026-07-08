@@ -1,0 +1,69 @@
+import type {
+    CampusAdminAuditLog,
+    CampusAttendanceSession,
+    CampusDailyAttendance,
+    CampusDashboardSummary,
+    CampusInteractionEvent,
+    CampusKnownUser,
+    CampusUserTag,
+} from "./AnalyticsTypes";
+
+export type CampusUserFilter = {
+    search?: string;
+    tag?: string;
+    staffOnly?: boolean;
+    onlineOnly?: boolean;
+    limit: number;
+    offset: number;
+};
+
+export type CampusAttendanceFilter = {
+    from?: Date;
+    to?: Date;
+    userUuid?: string;
+    roomId?: string;
+    world?: string;
+    activeOnly?: boolean;
+    limit: number;
+    offset: number;
+};
+
+export type CampusInteractionFilter = {
+    from?: Date;
+    to?: Date;
+    eventCategory?: string;
+    eventType?: string;
+    actorUserUuid?: string;
+    targetUserUuid?: string;
+    roomId?: string;
+    world?: string;
+    limit: number;
+    offset: number;
+};
+
+export interface AnalyticsRepository {
+    upsertUser(user: CampusKnownUser): Promise<void>;
+    startSession(session: CampusAttendanceSession): Promise<void>;
+    markSessionJoined(sessionId: string): Promise<void>;
+    heartbeatSession(sessionId: string, patch: Partial<CampusAttendanceSession>): Promise<void>;
+    closeSession(sessionId: string, reason: string, endedAt: Date): Promise<void>;
+    markSessionFailed(sessionId: string, reason: string, endedAt: Date): Promise<void>;
+    getLiveSessions(): Promise<CampusAttendanceSession[]>;
+    listSessions(filter: CampusAttendanceFilter): Promise<CampusAttendanceSession[]>;
+    listDailyAttendance(filter: CampusAttendanceFilter): Promise<CampusDailyAttendance[]>;
+    assignTag(tag: CampusUserTag): Promise<void>;
+    revokeTag(userUuid: string, tag: string, revokedBy?: string): Promise<void>;
+    getActiveTags(userUuid: string): Promise<string[]>;
+    listUsers(filter: CampusUserFilter): Promise<CampusKnownUser[]>;
+    getUser(userUuid: string): Promise<CampusKnownUser | undefined>;
+    addInteractionEvents(events: CampusInteractionEvent[]): Promise<void>;
+    listInteractionEvents(filter: CampusInteractionFilter): Promise<CampusInteractionEvent[]>;
+    addAuditLog(log: CampusAdminAuditLog): Promise<void>;
+    listAuditLogs(filter: { limit: number; offset: number }): Promise<CampusAdminAuditLog[]>;
+    getDashboardSummary(filter: {
+        from?: Date;
+        to?: Date;
+        world?: string;
+        roomId?: string;
+    }): Promise<CampusDashboardSummary>;
+}

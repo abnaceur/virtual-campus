@@ -91,13 +91,109 @@ function oauthPresets() {
     production: { token_endpoint_auth_method: "client_secret_post", authorization_url: `${productionBase}/v1/oauth/authorize`, token_url: `${productionBase}/v1/oauth/token`, user_info_url: `${productionBase}/v1/oauth/userinfo`, redirect_uri: "https://play.1122.ae/oauth/callback", scopes: "openid profile email", public_domain: "play.1122.ae", session_domain: ".1122.ae", session_secure: true }
   };
 }
+const campusAdminApiBase = String(process.env.PLAY_ADMIN_API_URL || "http://play:3000/api/1122/admin").replace(/\/$/, "");
+function campusAdminHeaders(extra = {}) {
+  const headers = { accept: "application/json", ...extra };
+  const token = process.env.VC_ADMIN_API_TOKEN || process.env.ADMIN_API_TOKEN;
+  if (token) headers.authorization = `Bearer ${token}`;
+  return headers;
+}
+function queryString(params = {}) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== "") search.set(key, value);
+  }
+  const value = search.toString();
+  return value ? `?${value}` : "";
+}
+async function campusApi(pathname, options = {}) {
+  const response = await fetch(`${campusAdminApiBase}${pathname}`, {
+    ...options,
+    headers: campusAdminHeaders(options.headers || {})
+  });
+  if (response.status === 204) return null;
+  const text = await response.text();
+  const contentType = response.headers.get("content-type") || "";
+  const isJson = contentType.includes("application/json");
+  let data = null;
+  if (text) {
+    if (isJson) {
+      data = JSON.parse(text);
+    } else if (response.ok) {
+      throw new Error(`Campus admin API returned non-JSON response for ${pathname}`);
+    }
+  }
+  if (!response.ok) {
+    const snippet = text.replace(/\s+/g, " ").slice(0, 140);
+    throw new Error(
+      data?.error ||
+      (isJson
+        ? `Campus admin API failed with ${response.status}`
+        : `Campus admin API failed with ${response.status} and returned HTML/text instead of JSON. ${snippet}`)
+    );
+  }
+  return data;
+}
+function adminApiError(error) {
+  return `<section class="card"><h2>Campus analytics unavailable</h2><p class="muted">${h(error.message || error)}</p><p class="muted">Check that play is running and that PLAY_ADMIN_API_URL points to /api/1122/admin.</p></section>`;
+}
+function fmtNumber(value) { return Number(value || 0).toLocaleString("en-US"); }
+function fmtDate(value) { return value ? new Date(value).toLocaleString("en-AE", { timeZone: process.env.VC_REPORT_TIMEZONE || "Asia/Dubai" }) : "—"; }
+function fmtDuration(seconds) {
+  seconds = Number(seconds || 0);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+}
+function fmtJson(value) {
+  if (!value || (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0)) return "—";
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+function tagPills(tags = []) {
+  return tags.length ? tags.map((tag) => `<span class="tag-pill${tag === "staff" ? " staff" : ""}">${h(tag)}</span>`).join("") : `<span class="muted">—</span>`;
+}
+const analyticsSettings = [
+  { key: "VC_ANALYTICS_ENABLED", label: "Analytics enabled", type: "boolean", description: "Turns 1122 attendance and interaction capture on or off." },
+  { key: "VC_ANALYTICS_DB_URL", label: "Analytics database URL", type: "string", description: "PostgreSQL connection string for durable analytics storage." },
+  { key: "VC_ANALYTICS_RETENTION_DAYS", label: "Retention days", type: "number", description: "Retention target for detailed analytics records." },
+  { key: "VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS", label: "Movement sample seconds", type: "number", description: "Minimum seconds between sampled movement captures." },
+  { key: "VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD", label: "Movement distance threshold", type: "number", description: "Minimum movement delta before recording sampled movement." },
+  { key: "VC_ANALYTICS_CAPTURE_INTERACTIONS", label: "Capture interactions", type: "boolean", description: "Captures whitelisted user interaction events." },
+  { key: "VC_ANALYTICS_CAPTURE_MOVEMENT", label: "Capture movement", type: "boolean", description: "Enables sampled movement capture." },
+  { key: "VC_STAFF_BADGE_ENABLED", label: "Staff badge enabled", type: "boolean", description: "Controls whether the blue staff badge is rendered in-world." },
+  { key: "VC_STAFF_BADGE_LABEL", label: "Staff badge label", type: "string", description: "Visible label shown beside staff users." },
+  { key: "VC_STAFF_BADGE_BACKGROUND", label: "Staff badge background", type: "string", description: "Badge background color in hex format." },
+  { key: "VC_STAFF_BADGE_TEXT", label: "Staff badge text color", type: "string", description: "Badge text color in hex format." },
+  { key: "VC_REPORT_TIMEZONE", label: "Report timezone", type: "string", description: "Timezone used for admin reporting and display." }
+];
+function getSettingValue(key, fallback = "") {
+  const row = db.prepare("SELECT value, is_secret FROM settings WHERE key = ?").get(key);
+  if (!row) return fallback;
+  return row.is_secret ? "" : row.value;
+}
+function upsertSettingValue(key, value, type = "string", category = "general", isSecret = false) {
+  const existing = db.prepare("SELECT id, value, is_secret FROM settings WHERE key = ?").get(key);
+  let storedValue = value;
+  if (isSecret) storedValue = !value && existing?.is_secret ? existing.value : encrypt(value);
+  if (existing) {
+    db.prepare("UPDATE settings SET value=?, type=?, category=?, is_secret=?, updated_at=CURRENT_TIMESTAMP WHERE key=?")
+      .run(storedValue, type, category, isSecret ? 1 : 0, key);
+  } else {
+    db.prepare("INSERT INTO settings (key, value, type, category, is_secret) VALUES (?, ?, ?, ?, ?)")
+      .run(key, storedValue, type, category, isSecret ? 1 : 0);
+  }
+}
 function navLink(req, href, label, icon) { return `<a class="nav-link${req.path === href ? " active" : ""}" href="${href}"><span>${icon}</span>${label}</a>`; }
 function page(req, title, content) {
   const admin = req.admin;
   const flash = takeFlash(req);
   const navigation = admin ? `<aside class="sidebar">
     <a href="/" class="brand"><img src="/public/1122-logo.png" alt="1122"><span>1122 Virtual Campus<small>Admin Space</small></span></a>
-    <nav>${navLink(req, "/", "Dashboard", "◫")}${navLink(req, "/campus-users", "Campus users", "◎")}${navLink(req, "/admin-users", "Admin users", "♙")}${navLink(req, "/maps", "Maps", "◇")}${navLink(req, "/oauth", "Intranet OAuth", "↗")}${navLink(req, "/settings", "Campus settings", "⚙")}${navLink(req, "/audit-logs", "Audit logs", "≡")}</nav>
+    <nav>${navLink(req, "/", "Dashboard", "◫")}${navLink(req, "/admin/dashboard", "Insights", "▣")}${navLink(req, "/admin/live", "Live campus", "●")}${navLink(req, "/admin/users", "Users", "◎")}${navLink(req, "/admin/attendance", "Attendance", "◷")}${navLink(req, "/admin/interactions", "Interactions", "⇄")}${navLink(req, "/admin/reports", "Reports", "▤")}${navLink(req, "/admin/audit", "Audit", "≡")}${navLink(req, "/campus-users", "Campus users", "◎")}${navLink(req, "/admin-users", "Admin users", "♙")}${navLink(req, "/maps", "Maps", "◇")}${navLink(req, "/oauth", "Intranet OAuth", "↗")}${navLink(req, "/admin/settings", "Analytics settings", "⚙")}${navLink(req, "/audit-logs", "Local audit", "⋯")}</nav>
     <div class="sidebar-user"><strong>${h(admin.full_name)}</strong><small>${h(admin.role)}</small><form method="post" action="/logout">${csrf(req)}<button class="link-button">Log out</button></form></div>
   </aside>` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)} · 1122 Virtual Campus Admin</title><meta name="description" content="1122 Virtual Campus Admin"><link rel="icon" href="/public/favicon.png"><link rel="stylesheet" href="/public/admin.css"></head><body class="${admin ? "admin-shell" : "login-shell"}">${navigation}<main class="${admin ? "main" : "login-main"}">${admin ? `<header class="topbar"><div><p class="eyebrow">1122 ADMIN SPACE</p><h1>${h(title)}</h1></div><a class="visit" href="${h(process.env.CAMPUS_URL || "https://play.1122.localhost")}" target="_blank" rel="noreferrer">Open campus ↗</a></header>` : ""}${flash ? `<div class="flash ${h(flash.type)}">${h(flash.message)}</div>` : ""}${content}</main></body></html>`;
@@ -159,6 +255,346 @@ app.get("/", (req, res) => {
   const oauth = getOAuthConfig() || {};
   const recent = db.prepare("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 8").all();
   res.send(page(req, "Dashboard", `<section class="stats"><article><small>Campus users</small><strong>${counts.users}</strong><span>${counts.activeUsers} active</span></article><article><small>Active maps</small><strong>${counts.maps}</strong><span>managed maps</span></article><article><small>Administrators</small><strong>${counts.admins}</strong><span>active accounts</span></article><article><small>Intranet OAuth</small><strong>${oauth.enabled ? "Enabled" : "Off"}</strong><span>${oauth.enabled ? "client login protected" : "configuration required"}</span></article></section><section class="grid two"><article class="card"><h2>Campus status</h2><div class="status-row"><span>Admin service</span><span class="status-dot">Operational</span></div><div class="status-row"><span>OAuth client</span>${badge(oauth.enabled ? "active" : "inactive")}</div><div class="status-row"><span>Public domain</span><code>${h(oauth.public_domain || "Not configured")}</code></div></article><article class="card"><h2>Recent activity</h2>${recent.length ? recent.map((item) => `<div class="activity"><strong>${h(item.action)}</strong><span>${h(item.entity_type)} · ${h(item.created_at)}</span></div>`).join("") : `<p class="muted">No activity yet.</p>`}</article></section>`));
+});
+
+app.get("/admin", (_req, res) => res.redirect("/admin/dashboard"));
+app.get("/admin/dashboard", requireRoles("CAMPUS_ADMIN", "USER_MANAGER", "CONFIG_MANAGER"), async (req, res) => {
+  try {
+    const [summary, liveUsers, interactions] = await Promise.all([
+      campusApi("/dashboard/summary"),
+      campusApi("/live-users"),
+      campusApi("/interactions", { headers: {}, method: "GET" }),
+    ]);
+    const liveItems = liveUsers?.items || [];
+    const interactionItems = interactions?.items || [];
+    res.send(page(req, "Campus insights", `<section class="stats">
+      <article><small>Active users</small><strong>${fmtNumber(summary.activeUsers)}</strong><span>connected now</span></article>
+      <article><small>Active sessions</small><strong>${fmtNumber(summary.activeSessions)}</strong><span>open browser sessions</span></article>
+      <article><small>Users today</small><strong>${fmtNumber(summary.usersToday)}</strong><span>unique people today</span></article>
+      <article><small>Attendance hours</small><strong>${fmtNumber(summary.totalAttendanceHours)}</strong><span>captured today</span></article>
+      <article><small>Average session</small><strong>${fmtNumber(summary.averageSessionMinutes)}</strong><span>minutes</span></article>
+      <article><small>Staff online</small><strong>${fmtNumber(summary.staffOnline)}</strong><span>with live badge</span></article>
+      <article><small>Sessions today</small><strong>${fmtNumber(summary.sessionsToday)}</strong><span>total joins</span></article>
+      <article><small>Interactions</small><strong>${fmtNumber(interactionItems.length)}</strong><span>recent captured events</span></article>
+    </section>
+    <section class="grid two">
+      <article class="card">
+        <h2>Top rooms</h2>
+        ${(summary.topRooms || []).length ? summary.topRooms.map((room) => `<div class="status-row"><span><strong>${h(room.roomId)}</strong><br><small>${h(room.world)}</small></span><span>${fmtDuration(room.durationSeconds)} · ${fmtNumber(room.sessions)} sessions</span></div>`).join("") : `<p class="muted">No attendance data yet.</p>`}
+      </article>
+      <article class="card">
+        <h2>Top interactions</h2>
+        ${(summary.topInteractions || []).length ? summary.topInteractions.map((item) => `<div class="status-row"><span>${h(item.eventType)}</span><strong>${fmtNumber(item.count)}</strong></div>`).join("") : `<p class="muted">No interactions captured yet.</p>`}
+      </article>
+    </section>
+    <section class="grid two">
+      <article class="card">
+        <h2>Live campus snapshot</h2>
+        ${liveItems.length ? liveItems.slice(0, 8).map((session) => `<div class="activity"><strong>${h(session.displayName)}</strong><span>${tagPills(session.tags)} · ${h(session.world)} / ${h(session.roomName || session.roomId)} · ${fmtDuration(session.currentDurationSeconds)}</span></div>`).join("") : `<p class="muted">Nobody is currently connected.</p>`}
+      </article>
+      <article class="card">
+        <h2>Recent captured signals</h2>
+        ${interactionItems.length ? interactionItems.slice(0, 8).map((event) => `<div class="activity"><strong>${h(event.eventType)}</strong><span>${h(event.actorDisplayName || event.actorUserUuid || "system")} · ${fmtDate(event.occurredAt)}</span></div>`).join("") : `<p class="muted">No recent events.</p>`}
+      </article>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Campus insights", adminApiError(error)));
+  }
+});
+
+app.get("/admin/live", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  try {
+    const data = await campusApi("/live-users");
+    const items = data?.items || [];
+    res.send(page(req, "Live campus", `<section class="card">
+      <div class="section-heading"><div><h2>Connected users</h2><p>Live pusher sessions across the virtual campus.</p></div><span class="badge active">${fmtNumber(items.length)} sessions</span></div>
+      <div class="table-wrap"><table><thead><tr><th>User</th><th>Tags</th><th>Room</th><th>Session</th><th>AV</th><th>Last seen</th><th>Action</th></tr></thead><tbody>
+      ${items.map((session) => `<tr>
+        <td><strong>${h(session.displayName)}</strong><small>${h(session.email || session.userUuid)}</small></td>
+        <td>${tagPills(session.tags)}</td>
+        <td><strong>${h(session.roomName || session.roomId)}</strong><small>${h(session.world)}</small></td>
+        <td>${fmtDuration(session.currentDurationSeconds)}</td>
+        <td>${session.cameraState ? "Camera on" : "Camera off"} · ${session.microphoneState ? "Mic on" : "Mic off"}</td>
+        <td>${fmtDate(session.lastSeenAt)}</td>
+        <td class="actions">
+          <a href="/admin/users/${encodeURIComponent(session.userUuid)}">View</a>
+          ${session.tags.includes("staff") ? `<form method="post" action="/admin/users/${encodeURIComponent(session.userUuid)}/tags/staff/delete" class="inline">${csrf(req)}<button>Remove staff</button></form>` : `<form method="post" action="/admin/users/${encodeURIComponent(session.userUuid)}/tags" class="inline">${csrf(req)}<input type="hidden" name="tag" value="staff"><button>Assign staff</button></form>`}
+        </td>
+      </tr>`).join("") || `<tr><td colspan="7" class="empty">No live users right now.</td></tr>`}
+      </tbody></table></div>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Live campus", adminApiError(error)));
+  }
+});
+
+app.get("/admin/users", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  try {
+    const search = String(req.query.search || "").trim();
+    const tag = String(req.query.tag || "").trim();
+    const onlineOnly = req.query.onlineOnly === "true" ? "true" : "";
+    const staffOnly = req.query.staffOnly === "true" ? "true" : "";
+    const data = await campusApi(`/users${queryString({ search, tag, onlineOnly, staffOnly })}`);
+    const items = data?.items || [];
+    res.send(page(req, "Campus users", `<section class="card">
+      <form class="filters">
+        <input name="search" value="${h(search)}" placeholder="Search name, email, uuid">
+        <input name="tag" value="${h(tag)}" placeholder="Tag">
+        <label class="check"><input type="checkbox" name="onlineOnly" value="true"${onlineOnly ? " checked" : ""}> Online only</label>
+        <label class="check"><input type="checkbox" name="staffOnly" value="true"${staffOnly ? " checked" : ""}> Staff only</label>
+        <button>Filter</button>
+      </form>
+      <div class="table-wrap"><table><thead><tr><th>User</th><th>Tags</th><th>Last room</th><th>Seen</th><th>Action</th></tr></thead><tbody>
+      ${items.map((user) => `<tr>
+        <td><strong>${h(user.displayName)}</strong><small>${h(user.email || user.userUuid)}</small></td>
+        <td>${tagPills(user.tags || [])}<form method="post" action="/admin/users/${encodeURIComponent(user.userUuid)}/tags" class="inline">${csrf(req)}<input type="text" name="tag" placeholder="staff"><button>Add</button></form></td>
+        <td><strong>${h(user.lastRoomId || "—")}</strong><small>${h(user.lastWorld || "—")}</small></td>
+        <td>${fmtDate(user.lastSeenAt)}</td>
+        <td><a href="/admin/users/${encodeURIComponent(user.userUuid)}">View profile</a></td>
+      </tr>`).join("") || `<tr><td colspan="5" class="empty">No analytics users found yet.</td></tr>`}
+      </tbody></table></div>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Campus users", adminApiError(error)));
+  }
+});
+
+app.get("/admin/users/:userUuid", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  try {
+    const data = await campusApi(`/users/${encodeURIComponent(req.params.userUuid)}`);
+    const user = data.user;
+    const sessions = data.recentSessions || [];
+    const interactions = data.recentInteractions || [];
+    const tags = data.tags || [];
+    res.send(page(req, `User · ${user.displayName}`, `<section class="grid two">
+      <article class="card">
+        <h2>${h(user.displayName)}</h2>
+        <div class="status-row"><span>UUID</span><code>${h(user.userUuid)}</code></div>
+        <div class="status-row"><span>Email</span><span>${h(user.email || "—")}</span></div>
+        <div class="status-row"><span>Tags</span><span>${tagPills(tags)}</span></div>
+        <div class="status-row"><span>Last room</span><span>${h(user.lastRoomId || "—")} · ${h(user.lastWorld || "—")}</span></div>
+        <div class="status-row"><span>Last seen</span><span>${fmtDate(user.lastSeenAt)}</span></div>
+        <form method="post" action="/admin/users/${encodeURIComponent(user.userUuid)}/tags" class="inline" style="margin-top:16px">${csrf(req)}<input type="text" name="tag" placeholder="staff"><button>Add tag</button></form>
+        ${tags.map((tag) => `<form method="post" action="/admin/users/${encodeURIComponent(user.userUuid)}/tags/${encodeURIComponent(tag)}/delete" class="inline" style="margin-top:8px">${csrf(req)}<button>Remove ${h(tag)}</button></form>`).join("")}
+      </article>
+      <article class="card">
+        <h2>Recent sessions</h2>
+        ${sessions.length ? sessions.map((session) => `<div class="activity"><strong>${h(session.roomName || session.roomId)}</strong><span>${fmtDate(session.startedAt)} · ${fmtDuration(session.durationSeconds)} · ${h(session.joinStatus)}</span></div>`).join("") : `<p class="muted">No sessions yet.</p>`}
+      </article>
+    </section>
+    <section class="card"><h2>Recent interactions</h2>${interactions.length ? interactions.map((event) => `<div class="activity"><strong>${h(event.eventType)}</strong><span>${fmtDate(event.occurredAt)} · ${h(event.roomName || event.roomId || event.world || "system")}</span></div>`).join("") : `<p class="muted">No interactions captured yet.</p>`}</section>`));
+  } catch (error) {
+    res.send(page(req, "Campus user", adminApiError(error)));
+  }
+});
+
+app.post("/admin/users/:userUuid/tags", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), verifyCsrf, async (req, res) => {
+  try {
+    await campusApi(`/users/${encodeURIComponent(req.params.userUuid)}/tags`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-admin-user": String(req.admin.id) },
+      body: JSON.stringify({ tag: String(req.body.tag || "").trim() })
+    });
+    flash(req, "success", "User tag assigned.");
+  } catch (error) {
+    flash(req, "error", error.message || "Unable to assign tag.");
+  }
+  res.redirect(req.get("referer") || `/admin/users/${encodeURIComponent(req.params.userUuid)}`);
+});
+
+app.post("/admin/users/:userUuid/tags/:tag/delete", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), verifyCsrf, async (req, res) => {
+  try {
+    await campusApi(`/users/${encodeURIComponent(req.params.userUuid)}/tags/${encodeURIComponent(req.params.tag)}`, {
+      method: "DELETE",
+      headers: { "x-admin-user": String(req.admin.id) }
+    });
+    flash(req, "success", "User tag removed.");
+  } catch (error) {
+    flash(req, "error", error.message || "Unable to remove tag.");
+  }
+  res.redirect(req.get("referer") || `/admin/users/${encodeURIComponent(req.params.userUuid)}`);
+});
+
+app.get("/admin/attendance", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  try {
+    const from = String(req.query.from || "");
+    const to = String(req.query.to || "");
+    const world = String(req.query.world || "");
+    const roomId = String(req.query.roomId || "");
+    const [sessions, daily] = await Promise.all([
+      campusApi(`/attendance/sessions${queryString({ from, to, world, roomId })}`),
+      campusApi(`/attendance/daily${queryString({ from, to, world, roomId })}`)
+    ]);
+    const sessionItems = sessions?.items || [];
+    const dailyItems = daily?.items || [];
+    res.send(page(req, "Attendance", `<section class="card">
+      <form class="filters">
+        <input type="date" name="from" value="${h(from)}">
+        <input type="date" name="to" value="${h(to)}">
+        <input name="world" value="${h(world)}" placeholder="World">
+        <input name="roomId" value="${h(roomId)}" placeholder="Room ID">
+        <button>Filter</button>
+        <a class="button" href="/admin/reports${queryString({ from, to, world, roomId })}">Open reports</a>
+      </form>
+      <div class="grid two">
+        <article><h2>Daily rollup</h2><div class="table-wrap"><table><thead><tr><th>Date</th><th>User</th><th>Room</th><th>Sessions</th><th>Duration</th></tr></thead><tbody>${dailyItems.map((row) => `<tr><td>${h(row.date)}</td><td>${h(row.displayName)}</td><td>${h(row.roomId)}<small>${h(row.world)}</small></td><td>${fmtNumber(row.sessionsCount)}</td><td>${fmtDuration(row.totalDurationSeconds)}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">No attendance rollups found.</td></tr>`}</tbody></table></div></article>
+        <article><h2>Recent sessions</h2><div class="table-wrap"><table><thead><tr><th>User</th><th>Room</th><th>Status</th><th>Started</th><th>Duration</th></tr></thead><tbody>${sessionItems.map((row) => `<tr><td>${h(row.displayName)}</td><td>${h(row.roomName || row.roomId)}<small>${h(row.world)}</small></td><td>${badge(row.joinStatus === "connected" || row.joinStatus === "closed" ? "active" : "inactive")}</td><td>${fmtDate(row.startedAt)}</td><td>${fmtDuration(row.durationSeconds)}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">No sessions found.</td></tr>`}</tbody></table></div></article>
+      </div>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Attendance", adminApiError(error)));
+  }
+});
+
+app.get("/admin/interactions", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  try {
+    const from = String(req.query.from || "");
+    const to = String(req.query.to || "");
+    const eventType = String(req.query.eventType || "");
+    const eventCategory = String(req.query.eventCategory || "");
+    const [events, summary] = await Promise.all([
+      campusApi(`/interactions${queryString({ from, to, eventType, eventCategory })}`),
+      campusApi(`/interactions/summary${queryString({ from, to })}`)
+    ]);
+    const items = events?.items || [];
+    const topInteractions = summary?.topInteractions || [];
+    res.send(page(req, "Interactions", `<section class="card">
+      <form class="filters">
+        <input type="date" name="from" value="${h(from)}">
+        <input type="date" name="to" value="${h(to)}">
+        <input name="eventCategory" value="${h(eventCategory)}" placeholder="Category">
+        <input name="eventType" value="${h(eventType)}" placeholder="Event type">
+        <button>Filter</button>
+      </form>
+      <div class="grid two">
+        <article><h2>Top interaction types</h2>${topInteractions.length ? topInteractions.map((item) => `<div class="status-row"><span>${h(item.eventType)}</span><strong>${fmtNumber(item.count)}</strong></div>`).join("") : `<p class="muted">No interaction summary yet.</p>`}</article>
+        <article><h2>Event timeline</h2>${items.length ? items.slice(0, 20).map((event) => `<div class="activity"><strong>${h(event.eventType)}</strong><span>${h(event.actorDisplayName || event.actorUserUuid || "system")} · ${fmtDate(event.occurredAt)}</span></div>`).join("") : `<p class="muted">No events found.</p>`}</article>
+      </div>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Interactions", adminApiError(error)));
+  }
+});
+
+app.get("/admin/reports", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  const from = String(req.query.from || "");
+  const to = String(req.query.to || "");
+  const world = String(req.query.world || "");
+  const roomId = String(req.query.roomId || "");
+  res.send(page(req, "Reports", `<section class="card">
+    <div class="section-heading"><div><h2>Attendance exports</h2><p>Download daily attendance rollups from the play analytics API.</p></div></div>
+    <form class="filters">
+      <input type="date" name="from" value="${h(from)}">
+      <input type="date" name="to" value="${h(to)}">
+      <input name="world" value="${h(world)}" placeholder="World">
+      <input name="roomId" value="${h(roomId)}" placeholder="Room ID">
+      <button>Update</button>
+    </form>
+    <div class="actions-row">
+      <a class="button primary-link" href="${h(`${campusAdminApiBase}/attendance/export${queryString({ from, to, world, roomId })}`)}">Download CSV</a>
+      <a class="button" href="/admin/attendance${queryString({ from, to, world, roomId })}">View attendance table</a>
+    </div>
+    <p class="muted">The export is generated by the pusher admin API. XLSX is not available yet; CSV is the current supported format.</p>
+  </section>`));
+});
+
+app.get("/admin/audit", requireRoles("CAMPUS_ADMIN"), async (req, res) => {
+  try {
+    const limit = Math.min(Math.max(Number(req.query.limit || 100), 1), 500);
+    const offset = Math.max(Number(req.query.offset || 0), 0);
+    const data = await campusApi(`/audit-logs${queryString({ limit, offset })}`);
+    const items = data?.items || [];
+    const nextOffset = offset + limit;
+    const previousOffset = Math.max(offset - limit, 0);
+    res.send(page(req, "Campus audit", `<section class="card">
+      <div class="section-heading">
+        <div>
+          <h2>Campus admin audit trail</h2>
+          <p>Administrative actions captured by the 1122 play analytics API. This is separate from the legacy local admin-space audit table.</p>
+        </div>
+        <span class="badge active">${fmtNumber(items.length)} rows</span>
+      </div>
+      <form class="filters">
+        <label>Page size<select name="limit">
+          ${[50, 100, 250, 500].map((value) => `<option value="${value}"${value === limit ? " selected" : ""}>${value}</option>`).join("")}
+        </select></label>
+        <input type="hidden" name="offset" value="0">
+        <button>Refresh</button>
+        <a class="button" href="/audit-logs">Open legacy local audit</a>
+      </form>
+      <div class="table-wrap"><table><thead><tr><th>Time</th><th>Administrator</th><th>Action</th><th>Target</th><th>Before</th><th>After</th><th>IP hash</th></tr></thead><tbody>
+      ${items.map((log) => `<tr>
+        <td>${fmtDate(log.createdAt)}</td>
+        <td><strong>${h(log.adminEmail || log.adminUserUuid || "System")}</strong><small>${h(log.adminUserUuid || "—")}</small></td>
+        <td><strong>${h(log.action)}</strong></td>
+        <td><strong>${h(log.targetType)}</strong><small>${h(log.targetId || "—")}</small></td>
+        <td><pre class="json-cell">${h(fmtJson(log.before))}</pre></td>
+        <td><pre class="json-cell">${h(fmtJson(log.after))}</pre></td>
+        <td><code>${h(log.ipHash || "—")}</code></td>
+      </tr>`).join("") || `<tr><td colspan="7" class="empty">No campus audit records returned yet.</td></tr>`}
+      </tbody></table></div>
+      <div class="actions-row">
+        <a class="button${offset === 0 ? " disabled-link" : ""}"${offset === 0 ? "" : ` href="/admin/audit${queryString({ limit, offset: previousOffset })}"`}>Previous</a>
+        <a class="button${items.length < limit ? " disabled-link" : ""}"${items.length < limit ? "" : ` href="/admin/audit${queryString({ limit, offset: nextOffset })}"`}>Next</a>
+      </div>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Campus audit", adminApiError(error)));
+  }
+});
+
+app.get("/admin/settings", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER"), (req, res) => {
+  const effectiveSettings = analyticsSettings.map((setting) => ({
+    ...setting,
+    envValue: process.env[setting.key] || "",
+    savedValue: getSettingValue(setting.key, ""),
+    effectiveValue: process.env[setting.key] || getSettingValue(setting.key, "")
+  }));
+  const envExport = effectiveSettings
+    .map((setting) => `${setting.key}=${setting.savedValue || setting.effectiveValue || ""}`)
+    .join("\n");
+  res.send(page(req, "Analytics settings", `<section class="card">
+    <div class="section-heading">
+      <div>
+        <h2>Analytics and badge configuration</h2>
+        <p>Saved values are stored in admin-space. The play service still reads these settings from environment variables at startup, so restart play after applying the exported values.</p>
+      </div>
+    </div>
+    <form method="post" action="/admin/settings" class="form-grid">
+      ${csrf(req)}
+      ${effectiveSettings.map((setting) => setting.type === "boolean"
+        ? `<label class="check span-2"><input type="checkbox" name="${h(setting.key)}" value="true"${(setting.savedValue || setting.effectiveValue || "").toString() === "true" ? " checked" : ""}> <span><strong>${h(setting.label)}</strong><small>${h(setting.description)}</small></span></label>`
+        : `<label class="span-2">${h(setting.label)}<input name="${h(setting.key)}" value="${h(setting.savedValue || setting.effectiveValue || "")}" ${setting.type === "number" ? 'inputmode="numeric"' : ""}><small>${h(setting.description)}</small></label>`
+      ).join("")}
+      <div class="span-2 actions-row">
+        <button class="primary">Save analytics settings</button>
+        <a class="button" href="/settings">Open full settings table</a>
+      </div>
+    </form>
+  </section>
+  <section class="grid two">
+    <article class="card">
+      <h2>Saved values</h2>
+      <div class="table-wrap"><table><thead><tr><th>Setting</th><th>Saved</th><th>Current env</th></tr></thead><tbody>
+      ${effectiveSettings.map((setting) => `<tr><td><code>${h(setting.key)}</code></td><td>${h(setting.savedValue || "—")}</td><td>${h(setting.envValue || "—")}</td></tr>`).join("")}
+      </tbody></table></div>
+    </article>
+    <article class="card">
+      <h2>Environment export</h2>
+      <p class="muted">Apply these to the play service environment, then restart the stack or the play container.</p>
+      <pre class="json-cell env-export">${h(envExport)}</pre>
+    </article>
+  </section>`));
+});
+
+app.post("/admin/settings", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER"), verifyCsrf, (req, res) => {
+  for (const setting of analyticsSettings) {
+    const value = setting.type === "boolean" ? (req.body[setting.key] ? "true" : "false") : String(req.body[setting.key] || "").trim();
+    upsertSettingValue(setting.key, value, setting.type, "analytics", false);
+  }
+  audit(req.admin.id, "UPDATE", "analytics_settings", "vc-analytics");
+  flash(req, "success", "Analytics settings saved in admin-space. Restart play after applying the environment export.");
+  res.redirect("/admin/settings");
 });
 
 app.get("/campus-users", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), (req, res) => {

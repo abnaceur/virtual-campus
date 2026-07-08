@@ -33,6 +33,8 @@ import RenderTexture = Phaser.GameObjects.RenderTexture;
 
 const playerNameY = -25;
 const interactiveRadius = 25;
+const staffBadgeGap = 6;
+const megaphoneGap = 8;
 
 export const CHARACTER_BODY_WIDTH = 16;
 export const CHARACTER_BODY_HEIGHT = 16;
@@ -44,6 +46,11 @@ export const PLAYTEXT_NEW_MEDIA_DEVICE_PREFIX = "playtext-mediadevice-";
 export abstract class Character extends Container implements OutlineableInterface {
     private bubble: RenderTexture | null | DOMElement = null;
     private playerNameText: Text | undefined;
+    private staffBadgeText: Text | undefined;
+    private staffBadgeVisible = false;
+    private staffBadgeLabel = "staff";
+    private staffBadgeBackground = "#0057B8";
+    private staffBadgeTextColor = "#FFFFFF";
     private readonly talkIcon: TalkIcon;
     protected readonly statusDot: PlayerStatusDot;
     protected readonly speakerIcon: SpeakerIcon;
@@ -184,12 +191,6 @@ export abstract class Character extends Container implements OutlineableInterfac
             this.playerNameText.setOrigin(0.5).setDepth(DEPTH_INGAME_TEXT_INDEX);
             this.add([this.playerNameText]);
 
-            // Reposition status dot and megaphone icon
-            this.statusDot.x = (this.playerNameText.getLeftCenter().x ?? 0) - 6;
-            this.megaphoneIcon.setX((this.playerNameText.getRightCenter().x ?? 0) + 8);
-            this.statusDot.visible = true;
-            this.megaphoneIcon.visible = true;
-
             scene.getOutlineManager().add(this.playerNameText, () => {
                 return this.getCurrentOutline();
             });
@@ -197,6 +198,9 @@ export abstract class Character extends Container implements OutlineableInterfac
             this.outlineColorStoreUnsubscribe = this.outlineColorStore.subscribe((color) => {
                 this.setOutline(color);
             });
+
+            this.renderStaffBadge();
+            this.updateNameplateLayout();
         }, 0);
 
         this.statusDot = new PlayerStatusDot(scene, 0, playerNameY - 1);
@@ -343,6 +347,69 @@ export abstract class Character extends Container implements OutlineableInterfac
 
     public getAvailabilityStatus() {
         return this.statusDot.availabilityStatus;
+    }
+
+    public setStaffBadge(
+        visible: boolean,
+        options: { label?: string; background?: string; textColor?: string } = {}
+    ): void {
+        this.staffBadgeVisible = visible;
+        this.staffBadgeLabel = options.label ?? this.staffBadgeLabel;
+        this.staffBadgeBackground = options.background ?? this.staffBadgeBackground;
+        this.staffBadgeTextColor = options.textColor ?? this.staffBadgeTextColor;
+        this.renderStaffBadge();
+    }
+
+    private renderStaffBadge(): void {
+        if (!this.staffBadgeVisible || !this.playerNameText) {
+            if (this.staffBadgeText) {
+                this.staffBadgeText.destroy();
+                this.staffBadgeText = undefined;
+            }
+            this.updateNameplateLayout();
+            return;
+        }
+
+        if (!this.staffBadgeText) {
+            this.staffBadgeText = new Text(this.scene, 0, playerNameY, this.staffBadgeLabel, {
+                fontFamily: '"Press Start 2P"',
+                fontSize: "7px",
+                color: this.staffBadgeTextColor,
+                backgroundColor: this.staffBadgeBackground,
+                strokeThickness: 0,
+                padding: {
+                    x: 4,
+                    y: 2,
+                },
+            });
+            this.staffBadgeText.setOrigin(0, 0.5).setDepth(DEPTH_INGAME_TEXT_INDEX);
+            this.add(this.staffBadgeText);
+        }
+
+        this.staffBadgeText.setText(this.staffBadgeLabel);
+        this.staffBadgeText.setStyle({
+            color: this.staffBadgeTextColor,
+            backgroundColor: this.staffBadgeBackground,
+        });
+        this.updateNameplateLayout();
+    }
+
+    private updateNameplateLayout(): void {
+        if (!this.playerNameText) {
+            return;
+        }
+
+        this.statusDot.x = (this.playerNameText.getLeftCenter().x ?? 0) - 6;
+        this.statusDot.visible = true;
+
+        let rightEdge = this.playerNameText.getRightCenter().x ?? 0;
+        if (this.staffBadgeText && this.staffBadgeVisible) {
+            this.staffBadgeText.setPosition(rightEdge + staffBadgeGap, playerNameY);
+            rightEdge = this.staffBadgeText.getRightCenter().x ?? rightEdge;
+        }
+
+        this.megaphoneIcon.setX(rightEdge + megaphoneGap);
+        this.megaphoneIcon.visible = true;
     }
 
     public addCompanion(texturePromise: CancelablePromise<string>): void {

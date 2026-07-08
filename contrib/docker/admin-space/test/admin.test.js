@@ -142,3 +142,60 @@ test("OAuth save preserves a blank secret and blocks a client ID change without 
     assert.equal(runtime.client_secret, "existing-secret");
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
+
+test("analytics settings page saves persisted values and shows export block", async () => {
+  db.prepare("UPDATE admin_users SET must_change_password=0 WHERE email=?").run("abdeljalil@1122.academy");
+  const app = require("../server");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const login = await fetch(`${base}/login`);
+    const loginHtml = await login.text();
+    const loginToken = loginHtml.match(/name="_csrf" value="([^"]+)"/)[1];
+    const anonymousCookie = login.headers.get("set-cookie").split(";")[0];
+    const authenticated = await fetch(`${base}/login`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { cookie: anonymousCookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ _csrf: loginToken, email: "abdeljalil@1122.academy", password: "changeme_pasword", next: "/" })
+    });
+    const cookie = authenticated.headers.get("set-cookie").split(";")[0];
+
+    const settingsPage = await fetch(`${base}/admin/settings`, { headers: { cookie } });
+    const settingsHtml = await settingsPage.text();
+    assert.match(settingsHtml, /Analytics and badge configuration/);
+    assert.match(settingsHtml, /Environment export/);
+    const csrfToken = settingsHtml.match(/name="_csrf" value="([^"]+)"/)[1];
+
+    const saved = await fetch(`${base}/admin/settings`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        _csrf: csrfToken,
+        VC_ANALYTICS_ENABLED: "true",
+        VC_ANALYTICS_DB_URL: "postgres://analytics:test@db:5432/virtual_campus",
+        VC_ANALYTICS_RETENTION_DAYS: "365",
+        VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS: "15",
+        VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD: "200",
+        VC_ANALYTICS_CAPTURE_INTERACTIONS: "true",
+        VC_STAFF_BADGE_ENABLED: "true",
+        VC_STAFF_BADGE_LABEL: "faculty",
+        VC_STAFF_BADGE_BACKGROUND: "#0044AA",
+        VC_STAFF_BADGE_TEXT: "#FFFFFF",
+        VC_REPORT_TIMEZONE: "UTC"
+      })
+    });
+    assert.equal(saved.status, 302);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='VC_STAFF_BADGE_LABEL'").get().value, "faculty");
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS'").get().value, "15");
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='VC_ANALYTICS_CAPTURE_MOVEMENT'").get().value, "false");
+
+    const updatedPage = await fetch(`${base}/admin/settings`, { headers: { cookie } });
+    const updatedHtml = await updatedPage.text();
+    assert.match(updatedHtml, /faculty/);
+    assert.match(updatedHtml, /VC_ANALYTICS_DB_URL=postgres:\/\/analytics:test@db:5432\/virtual_campus/);
+    assert.match(updatedHtml, /Restart play after applying the environment export/);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});

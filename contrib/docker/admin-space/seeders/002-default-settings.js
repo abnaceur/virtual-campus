@@ -37,7 +37,19 @@ module.exports = function seedDefaultSettings(db, encrypt) {
     ["DISABLE_ANONYMOUS", "false", "boolean", "security", 0],
     ["PROMETHEUS_AUTHORIZATION_TOKEN", "", "string", "monitoring", 1],
     ["SENTRY_DSN_FRONT", "", "url", "monitoring", 1],
-    ["EXTERNAL_INTEGRATIONS_JSON", "{}", "json", "integrations", 0]
+    ["EXTERNAL_INTEGRATIONS_JSON", "{}", "json", "integrations", 0],
+    ["VC_ANALYTICS_ENABLED", process.env.VC_ANALYTICS_ENABLED || "true", "boolean", "analytics", 0],
+    ["VC_ANALYTICS_DB_URL", process.env.VC_ANALYTICS_DB_URL || "", "string", "analytics", 0],
+    ["VC_ANALYTICS_RETENTION_DAYS", process.env.VC_ANALYTICS_RETENTION_DAYS || "180", "number", "analytics", 0],
+    ["VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS", process.env.VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS || "30", "number", "analytics", 0],
+    ["VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD", process.env.VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD || "320", "number", "analytics", 0],
+    ["VC_ANALYTICS_CAPTURE_INTERACTIONS", process.env.VC_ANALYTICS_CAPTURE_INTERACTIONS || "true", "boolean", "analytics", 0],
+    ["VC_ANALYTICS_CAPTURE_MOVEMENT", process.env.VC_ANALYTICS_CAPTURE_MOVEMENT || "true", "boolean", "analytics", 0],
+    ["VC_STAFF_BADGE_ENABLED", process.env.VC_STAFF_BADGE_ENABLED || "true", "boolean", "analytics", 0],
+    ["VC_STAFF_BADGE_LABEL", process.env.VC_STAFF_BADGE_LABEL || "staff", "string", "analytics", 0],
+    ["VC_STAFF_BADGE_BACKGROUND", process.env.VC_STAFF_BADGE_BACKGROUND || "#0057B8", "string", "analytics", 0],
+    ["VC_STAFF_BADGE_TEXT", process.env.VC_STAFF_BADGE_TEXT || "#FFFFFF", "string", "analytics", 0],
+    ["VC_REPORT_TIMEZONE", process.env.VC_REPORT_TIMEZONE || "Asia/Dubai", "string", "analytics", 0]
   ];
   const insert = db.prepare("INSERT OR IGNORE INTO settings (key, value, type, category, is_secret) VALUES (?, ?, ?, ?, ?)");
   const transaction = db.transaction(() => settings.forEach((setting) => {

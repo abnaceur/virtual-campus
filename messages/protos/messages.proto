@@ -855,6 +855,7 @@ message UserJoinedMessage {
   map<string, string> variables = 12;
   optional string chatID = 13;
   SayMessage sayMessage = 14;
+  repeated string tag = 15;
 }
 
 message UserLeftMessage {
@@ -1273,6 +1274,7 @@ message UserJoinedZoneMessage {
   map<string, string> variables = 13;
   optional string chatID = 14;
   SayMessage sayMessage = 15;
+  repeated string tag = 16;
 }
 
 message UserLeftZoneMessage {

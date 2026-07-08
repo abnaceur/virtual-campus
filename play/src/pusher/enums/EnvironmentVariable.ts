@@ -174,6 +174,25 @@ export const ENABLE_ISSUE_REPORT: boolean = env.ENABLE_ISSUE_REPORT || true;
 // Tutorial settings
 export const ENABLE_TUTORIAL: boolean = env.ENABLE_TUTORIAL ?? true;
 
+// 1122 virtual campus admin/analytics
+export const VC_ADMIN_ENABLED: boolean = env.VC_ADMIN_ENABLED;
+export const VC_ANALYTICS_ENABLED: boolean = env.VC_ANALYTICS_ENABLED;
+export const VC_ANALYTICS_DB_URL: string | undefined = env.VC_ANALYTICS_DB_URL;
+export const VC_ANALYTICS_RETENTION_DAYS: number = env.VC_ANALYTICS_RETENTION_DAYS;
+export const VC_ANALYTICS_HASH_SECRET: string = env.VC_ANALYTICS_HASH_SECRET;
+export const VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS: number = env.VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS;
+export const VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD: number = env.VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD;
+export const VC_ANALYTICS_BATCH_SIZE: number = env.VC_ANALYTICS_BATCH_SIZE;
+export const VC_ANALYTICS_FLUSH_INTERVAL_MS: number = env.VC_ANALYTICS_FLUSH_INTERVAL_MS;
+export const VC_ANALYTICS_MAX_QUEUE_SIZE: number = env.VC_ANALYTICS_MAX_QUEUE_SIZE;
+export const VC_ANALYTICS_CAPTURE_INTERACTIONS: boolean = env.VC_ANALYTICS_CAPTURE_INTERACTIONS;
+export const VC_ANALYTICS_CAPTURE_MOVEMENT: boolean = env.VC_ANALYTICS_CAPTURE_MOVEMENT;
+export const VC_STAFF_BADGE_ENABLED: boolean = env.VC_STAFF_BADGE_ENABLED;
+export const VC_STAFF_BADGE_LABEL: string = env.VC_STAFF_BADGE_LABEL;
+export const VC_STAFF_BADGE_BACKGROUND: string = env.VC_STAFF_BADGE_BACKGROUND;
+export const VC_STAFF_BADGE_TEXT: string = env.VC_STAFF_BADGE_TEXT;
+export const VC_REPORT_TIMEZONE: string = env.VC_REPORT_TIMEZONE;
+
 // Front container:
 export const FRONT_ENVIRONMENT_VARIABLES: FrontConfigurationInterface = {
     DEBUG_MODE: env.DEBUG_MODE,

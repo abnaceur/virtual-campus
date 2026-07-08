@@ -60,7 +60,8 @@ export class RemotePlayer extends Character implements ActivatableInterface {
         companionTexturePromise: CancelablePromise<string> | undefined,
         activationRadius?: number,
         private chatID: string | undefined = undefined,
-        sayMessage?: SayMessage
+        sayMessage?: SayMessage,
+        tags: string[] = []
     ) {
         super(Scene, x, y, texturesPromise, name, direction, moving, 1, true, companionTexturePromise);
 
@@ -74,6 +75,7 @@ export class RemotePlayer extends Character implements ActivatableInterface {
         if (sayMessage) {
             this.say(sayMessage.message, sayMessage.type);
         }
+        this.setStaffBadge(tags.includes("staff"));
 
         this.bindEventHandlers();
         this.pathFollowingUpdateCallback = this.followPath.bind(this);

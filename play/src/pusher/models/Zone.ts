@@ -47,7 +47,8 @@ export class UserDescriptor {
         private companionTexture?: CompanionTextureMessage,
         private outlineColor?: number,
         private chatID?: string,
-        private sayMessage?: SayMessage
+        private sayMessage?: SayMessage,
+        private tag: string[] = []
     ) {
         if (!Number.isInteger(this.userId)) {
             throw new Error("UserDescriptor.userId is not an integer: " + this.userId);
@@ -71,7 +72,8 @@ export class UserDescriptor {
             message.companionTexture,
             message.hasOutline ? message.outlineColor : undefined,
             message.chatID,
-            message.sayMessage
+            message.sayMessage,
+            message.tag
         );
     }
 
@@ -128,6 +130,7 @@ export class UserDescriptor {
             variables: this.variables,
             chatID: this.chatID,
             sayMessage: this.sayMessage,
+            tag: this.tag,
         };
         return userJoinedMessage;
     }

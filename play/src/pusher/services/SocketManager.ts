@@ -44,7 +44,13 @@ import type {
     GetSignedUrlAnswer,
     BackEventFrontToPusherMessage,
 } from "@workadventure/messages";
-import { noUndefined, ServerToClientMessage } from "@workadventure/messages";
+import {
+    AvailabilityStatus,
+    noUndefined,
+    PositionMessage_Direction,
+    ServerToClientMessage,
+    SetPlayerVariableMessage_Scope,
+} from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
 import type { AxiosResponse } from "axios";
 import axios, { isAxiosError } from "axios";
@@ -63,6 +69,9 @@ import { SpaceConnection } from "../models/SpaceConnection";
 import { ClientNotPartOfSpaceError } from "../models/SpaceValidationErrors";
 import type { UpgradeFailedData } from "../controllers/IoSocketController";
 import { eventProcessor } from "../models/eventProcessorInit";
+import { attendanceSessionService } from "../1122/analytics/AttendanceSessionService";
+import { interactionCaptureService } from "../1122/analytics/InteractionCaptureService";
+import { STAFF_BADGE_PLAYER_VARIABLE } from "../../1122/StaffBadge";
 import { emitInBatch } from "./IoSocketHelpers";
 import { clientEventsEmitter } from "./ClientEventsEmitter";
 import { gaugeManager } from "./GaugeManager";
@@ -219,6 +228,55 @@ export class SocketManager implements ZoneEventListener {
         }
     }
 
+    public emitStaffBadgeLiveUpdate(userUuid: string, enabled: boolean): void {
+        for (const room of this.rooms.values()) {
+            const listeners = Array.from(room.getListeners());
+            const affectedSockets = listeners.filter((listener) => listener.getUserData().userUuid === userUuid);
+
+            for (const affectedSocket of affectedSockets) {
+                const socketData = affectedSocket.getUserData();
+
+                socketData.tags = enabled
+                    ? Array.from(new Set([...socketData.tags, "staff"])).sort()
+                    : socketData.tags.filter((tag) => tag !== "staff");
+                attendanceSessionService.heartbeat(socketData);
+
+                if (socketData.userId === undefined) {
+                    continue;
+                }
+
+                const playerDetailsUpdatedMessage: PlayerDetailsUpdatedMessage = {
+                    userId: socketData.userId,
+                    details: {
+                        outlineColor: undefined,
+                        removeOutlineColor: undefined,
+                        showVoiceIndicator: undefined,
+                        availabilityStatus: AvailabilityStatus.UNCHANGED,
+                        setVariable: {
+                            name: STAFF_BADGE_PLAYER_VARIABLE,
+                            value: JSON.stringify(enabled),
+                            public: true,
+                            persist: false,
+                            ttl: undefined,
+                            scope: SetPlayerVariableMessage_Scope.ROOM,
+                        },
+                        chatID: undefined,
+                        sayMessage: undefined,
+                    },
+                };
+
+                for (const listener of listeners) {
+                    listener.getUserData().emitInBatch({
+                        message: {
+                            $case: "playerDetailsUpdatedMessage",
+                            playerDetailsUpdatedMessage,
+                        },
+                    });
+                }
+            }
+        }
+    }
+
     async handleJoinRoom(client: Socket): Promise<void> {
         const socketData = client.getUserData();
         const viewport = socketData.viewport;
@@ -321,9 +379,13 @@ export class SocketManager implements ZoneEventListener {
 
             const pusherRoom = await this.getOrCreateRoom(socketData.roomId);
             pusherRoom.join(client);
+            attendanceSessionService.markJoined(socketData.analyticsSessionId);
+            interactionCaptureService.captureInteractionFromSocket(client, "user_joined");
         } catch (e) {
             Sentry.captureException(e);
             console.error(`An error occurred on "join_room" event`, e);
+            attendanceSessionService.markFailed(socketData.analyticsSessionId, "join_room_failed");
+            interactionCaptureService.captureInteractionFromSocket(client, "failed_join");
 
             // Proper unregister: make sure the back connection (stream) is closed if it was created and
             // undo the earlier emitted client join to keep metrics consistent.
@@ -472,6 +534,8 @@ export class SocketManager implements ZoneEventListener {
         }
 
         socketData.disconnecting = true;
+        attendanceSessionService.closeSession(socketData.analyticsSessionId, "socket_closed");
+        interactionCaptureService.captureInteractionFromSocket(client, "user_left");
 
         if (socketData.keepAliveInterval) {
             clearInterval(socketData.keepAliveInterval);
@@ -536,6 +600,22 @@ export class SocketManager implements ZoneEventListener {
                 userMovesMessage,
             },
         });
+        if (userMovesMessage.position) {
+            socketData.position = {
+                x: userMovesMessage.position.x,
+                y: userMovesMessage.position.y,
+                moving: userMovesMessage.position.moving,
+                direction:
+                    userMovesMessage.position.direction === PositionMessage_Direction.UP
+                        ? "up"
+                        : userMovesMessage.position.direction === PositionMessage_Direction.LEFT
+                        ? "left"
+                        : userMovesMessage.position.direction === PositionMessage_Direction.RIGHT
+                        ? "right"
+                        : "down",
+            };
+        }
+        attendanceSessionService.heartbeat(socketData);
 
         const viewport = userMovesMessage.viewport;
         if (viewport === undefined) {

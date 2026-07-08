@@ -189,6 +189,7 @@ import { ConversationBubble } from "../Entity/ConversationBubble";
 import { DarkenOutsideAreaEffect } from "../Components/DarkenOutsideArea/DarkenOutsideAreaEffect";
 import { isInsidePersonalAreaStore } from "../../Stores/PersonalDeskStore";
 import { areaPropertyVariablesManagerStore } from "../../Stores/AreaPropertyVariablesStore";
+import { STAFF_BADGE_PLAYER_VARIABLE } from "../../../1122/StaffBadge";
 import { GameMapFrontWrapper } from "./GameMap/GameMapFrontWrapper";
 import { gameManager } from "./GameManager";
 import { EmoteManager } from "./EmoteManager";
@@ -1486,6 +1487,9 @@ export class GameScene extends DirtyScene {
         }
         if (update.updated.sayMessage) {
             character.say(update.player.sayMessage?.message ?? "", update.player.sayMessage?.type ?? 0);
+        }
+        if (update.updated.staffBadge) {
+            character.setStaffBadge(Boolean(update.player.variables.get(STAFF_BADGE_PLAYER_VARIABLE)));
         }
     }
 
@@ -3845,7 +3849,8 @@ ${escapedMessage}
                     : undefined,
                 undefined,
                 addPlayerData.chatID,
-                addPlayerData.sayMessage
+                addPlayerData.sayMessage,
+                addPlayerData.tags ?? []
             );
         } catch (error) {
             if (error instanceof CharacterTextureError) {

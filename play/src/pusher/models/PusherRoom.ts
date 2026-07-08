@@ -52,6 +52,10 @@ export class PusherRoom {
         socket.getUserData().pusherRoom = undefined;
     }
 
+    public getListeners(): ReadonlySet<Socket> {
+        return this.listeners;
+    }
+
     public isEmpty(): boolean {
         return this.positionNotifier.isEmpty();
     }

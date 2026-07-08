@@ -29,6 +29,9 @@ import type { SocketData, SpaceName } from "../models/Websocket/SocketData";
 import { emitInBatch } from "../services/IoSocketHelpers";
 import { ClientAbortError } from "../models/ClientAbortError";
 import { ClientNotPartOfSpaceError, UserAlreadyAddedInSpaceError } from "../models/SpaceValidationErrors";
+import { attendanceSessionService } from "../1122/analytics/AttendanceSessionService";
+import { interactionCaptureService } from "../1122/analytics/InteractionCaptureService";
+import { userTagService } from "../1122/tags/UserTagService";
 
 const debug = Debug("pusher:requests");
 
@@ -441,7 +444,7 @@ export class IoSocketController {
                                 }
                                 throw err;
                             }
-                            memberTags = userData.tags;
+                            memberTags = await userTagService.getEffectiveTags(userData.userUuid, userData.tags);
                             memberVisitCardUrl = userData.visitCardUrl;
                             characterTextures = userData.characterTextures;
                             companionTexture = userData.companionTexture ?? undefined;
@@ -613,6 +616,7 @@ export class IoSocketController {
                         emitInBatch(socket, payload);
                     };
 
+                    await attendanceSessionService.startSession(socketData);
                     await socketManager.handleJoinRoom(socket);
 
                     //get data information and show messages
@@ -736,13 +740,18 @@ export class IoSocketController {
                             }
                             case "userMovesMessage": {
                                 socketManager.handleUserMovesMessage(socket, message.message.userMovesMessage);
+                                interactionCaptureService.captureMovementIfSampled(socket);
                                 break;
                             }
                             case "playGlobalMessage": {
+                                interactionCaptureService.captureInteractionFromSocket(socket, "playGlobalMessage");
                                 await socketManager.emitPlayGlobalMessage(socket, message.message.playGlobalMessage);
                                 break;
                             }
                             case "reportPlayerMessage": {
+                                interactionCaptureService.captureInteractionFromSocket(socket, "reportPlayerMessage", {
+                                    reportedUserUuid: message.message.reportPlayerMessage.reportedUserUuid,
+                                });
                                 await socketManager.handleReportMessage(socket, message.message.reportPlayerMessage);
                                 break;
                             }
@@ -769,6 +778,10 @@ export class IoSocketController {
                                 break;
                             }
                             case "setPlayerDetailsMessage": {
+                                interactionCaptureService.captureInteractionFromSocket(
+                                    socket,
+                                    "setPlayerDetailsMessage"
+                                );
                                 await socketManager.handleSetPlayerDetails(
                                     socket,
                                     message.message.setPlayerDetailsMessage
@@ -814,6 +827,9 @@ export class IoSocketController {
                                 break;
                             }
                             case "updateChatIdMessage": {
+                                interactionCaptureService.captureInteractionFromSocket(socket, "updateChatIdMessage", {
+                                    chatIdChanged: true,
+                                });
                                 await socketManager.handleUpdateChatId(
                                     socket,
                                     message.message.updateChatIdMessage.email,
@@ -822,6 +838,13 @@ export class IoSocketController {
                                 break;
                             }
                             case "leaveChatRoomAreaMessage": {
+                                interactionCaptureService.captureInteractionFromSocket(
+                                    socket,
+                                    "leaveChatRoomAreaMessage",
+                                    {
+                                        roomID: message.message.leaveChatRoomAreaMessage.roomID,
+                                    }
+                                );
                                 await socketManager.handleLeaveChatRoomArea(
                                     socket,
                                     message.message.leaveChatRoomAreaMessage.roomID
@@ -860,6 +883,13 @@ export class IoSocketController {
                                             break;
                                         }
                                         case "searchMemberQuery": {
+                                            interactionCaptureService.captureInteractionFromSocket(
+                                                socket,
+                                                "searchMemberQuery",
+                                                {
+                                                    queryType: "searchMemberQuery",
+                                                }
+                                            );
                                             const searchMemberAnswer = await socketManager.handleSearchMemberQuery(
                                                 socket,
                                                 message.message.queryMessage.query.searchMemberQuery
@@ -872,6 +902,13 @@ export class IoSocketController {
                                             break;
                                         }
                                         case "chatMembersQuery": {
+                                            interactionCaptureService.captureInteractionFromSocket(
+                                                socket,
+                                                "chatMembersQuery",
+                                                {
+                                                    queryType: "chatMembersQuery",
+                                                }
+                                            );
                                             const chatMembersAnswer = await socketManager.handleChatMembersQuery(
                                                 socket,
                                                 message.message.queryMessage.query.chatMembersQuery
@@ -884,6 +921,13 @@ export class IoSocketController {
                                             break;
                                         }
                                         case "searchTagsQuery": {
+                                            interactionCaptureService.captureInteractionFromSocket(
+                                                socket,
+                                                "searchTagsQuery",
+                                                {
+                                                    queryType: "searchTagsQuery",
+                                                }
+                                            );
                                             const searchTagsAnswer = await socketManager.handleSearchTagsQuery(
                                                 socket,
                                                 message.message.queryMessage.query.searchTagsQuery
@@ -905,6 +949,13 @@ export class IoSocketController {
                                             break;
                                         }
                                         case "getMemberQuery": {
+                                            interactionCaptureService.captureInteractionFromSocket(
+                                                socket,
+                                                "getMemberQuery",
+                                                {
+                                                    queryType: "getMemberQuery",
+                                                }
+                                            );
                                             const getMemberAnswer = await socketManager.handleGetMemberQuery(
                                                 message.message.queryMessage.query.getMemberQuery
                                             );
@@ -963,6 +1014,15 @@ export class IoSocketController {
                                             break;
                                         }
                                         case "enterChatRoomAreaQuery": {
+                                            interactionCaptureService.captureInteractionFromSocket(
+                                                socket,
+                                                "enterChatRoomAreaQuery",
+                                                {
+                                                    queryType: "enterChatRoomAreaQuery",
+                                                    roomID: message.message.queryMessage.query.enterChatRoomAreaQuery
+                                                        .roomID,
+                                                }
+                                            );
                                             try {
                                                 await socketManager.handleEnterChatRoomAreaQuery(
                                                     socket,
@@ -1020,6 +1080,14 @@ export class IoSocketController {
                                         case "joinSpaceQuery": {
                                             const localSpaceName =
                                                 message.message.queryMessage.query.joinSpaceQuery.spaceName;
+                                            interactionCaptureService.captureInteractionFromSocket(
+                                                socket,
+                                                "joinSpaceQuery",
+                                                {
+                                                    queryType: "joinSpaceQuery",
+                                                    spaceName: localSpaceName,
+                                                }
+                                            );
                                             message.message.queryMessage.query.joinSpaceQuery.spaceName = `${
                                                 socket.getUserData().world
                                             }.${message.message.queryMessage.query.joinSpaceQuery.spaceName}`;
@@ -1045,6 +1113,15 @@ export class IoSocketController {
                                             break;
                                         }
                                         case "leaveSpaceQuery": {
+                                            interactionCaptureService.captureInteractionFromSocket(
+                                                socket,
+                                                "leaveSpaceQuery",
+                                                {
+                                                    queryType: "leaveSpaceQuery",
+                                                    spaceName:
+                                                        message.message.queryMessage.query.leaveSpaceQuery.spaceName,
+                                                }
+                                            );
                                             message.message.queryMessage.query.leaveSpaceQuery.spaceName = `${
                                                 socket.getUserData().world
                                             }.${message.message.queryMessage.query.leaveSpaceQuery.spaceName}`;
@@ -1148,10 +1225,14 @@ export class IoSocketController {
                             case "followConfirmationMessage":
                             case "followAbortMessage":
                             case "lockGroupPromptMessage":
-                            case "pingMessage":
-                            case "askPositionMessage":
                             case "meetingInvitationRequestMessage":
                             case "meetingInvitationResponseMessage": {
+                                interactionCaptureService.captureInteractionFromSocket(socket, message.message.$case);
+                                socketManager.forwardMessageToBack(socket, message.message);
+                                break;
+                            }
+                            case "pingMessage":
+                            case "askPositionMessage": {
                                 socketManager.forwardMessageToBack(socket, message.message);
                                 break;
                             }

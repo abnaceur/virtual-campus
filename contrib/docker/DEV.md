@@ -15,6 +15,7 @@ Use [`docker-compose.prod.yaml`](./docker-compose.prod.yaml) only for deployment
 - Client-facing OAuth guard configured by the Admin Space
 - Source-mounted `play`, `back`, `map-storage`, `uploader`, and `messages` services
 - Redis and icon service
+- PostgreSQL `virtual-campus-db` for 1122 attendance, tags, audit logs, and interaction analytics
 - A local `maps` host for `START_ROOM_URL=/_/global/maps.1122.localhost/starter/map.json`
 - Local Jitsi (`jitsi-web`, `prosody`, `jicofo`, `jvb`) exposed at `https://meet.1122.localhost`
 
@@ -91,6 +92,38 @@ The account must set a new password on first login.
 Campus user authentication is separate. OAuth is disabled initially, so the public campus displays a branded login-disabled page. Sign in to the Admin Space, open **Intranet OAuth**, enter the client created in 1122 Gateway, and enable it. The guard reads the generated runtime configuration on every request and falls back to environment variables only for missing values. No restart is required after an Admin save; changing the session secret invalidates existing campus sessions.
 
 Successful Intranet logins create or update the user's campus profile. A blocked or inactive campus user cannot enter the campus.
+
+## 1122 Admin Analytics
+
+The pusher exposes the 1122 admin and reporting API under:
+
+```text
+https://play.1122.localhost/api/1122/admin
+```
+
+The dev stack starts a PostgreSQL service named `virtual-campus-db` and passes `VC_ANALYTICS_DB_URL` to `play`. On pusher startup, the analytics layer runs the migration in `play/src/pusher/1122/db/migrations/` and records:
+
+- live sessions and attendance sessions
+- daily attendance rollups
+- admin-assigned tags such as `staff`
+- sanitized interaction events
+- admin audit logs
+
+Analytics writes are asynchronous and non-blocking. If PostgreSQL is temporarily unavailable, pusher logs the problem and falls back to in-memory analytics so users can still enter the campus.
+
+Useful local checks:
+
+```bash
+curl -k https://play.1122.localhost/api/1122/admin/dashboard/summary
+curl -k https://play.1122.localhost/api/1122/admin/live-users
+curl -k "https://play.1122.localhost/api/1122/admin/attendance/export" | head
+```
+
+To disable analytics during a local debugging session, set this in `contrib/docker/.env.dev`:
+
+```env
+VC_ANALYTICS_ENABLED=false
+```
 
 ## Local HTTPS
 

@@ -151,6 +151,20 @@ services:
       - UPLOADER_URL=/uploader
       - ICON_URL=/icon
       - MAP_STORAGE_API_TOKEN=${MAP_STORAGE_API_TOKEN:-${SECRET_KEY}}
+      - VC_ADMIN_ENABLED=${VC_ADMIN_ENABLED:-true}
+      - VC_ANALYTICS_ENABLED=${VC_ANALYTICS_ENABLED:-true}
+      - VC_ANALYTICS_DB_URL=${VC_ANALYTICS_DB_URL:-postgres://virtual_campus_user:${VC_ANALYTICS_DB_PASSWORD:-virtual_campus_password}@virtual-campus-db:5432/virtual_campus}
+      - VC_ANALYTICS_HASH_SECRET=${VC_ANALYTICS_HASH_SECRET:-${SECRET_KEY}}
+      - VC_ANALYTICS_RETENTION_DAYS=${VC_ANALYTICS_RETENTION_DAYS:-180}
+      - VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS=${VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS:-30}
+      - VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD=${VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD:-320}
+      - VC_ANALYTICS_CAPTURE_INTERACTIONS=${VC_ANALYTICS_CAPTURE_INTERACTIONS:-true}
+      - VC_ANALYTICS_CAPTURE_MOVEMENT=${VC_ANALYTICS_CAPTURE_MOVEMENT:-true}
+      - VC_STAFF_BADGE_ENABLED=${VC_STAFF_BADGE_ENABLED:-true}
+      - VC_STAFF_BADGE_LABEL=${VC_STAFF_BADGE_LABEL:-staff}
+      - VC_STAFF_BADGE_BACKGROUND=${VC_STAFF_BADGE_BACKGROUND:-#0057B8}
+      - VC_STAFF_BADGE_TEXT=${VC_STAFF_BADGE_TEXT:-#FFFFFF}
+      - VC_REPORT_TIMEZONE=${VC_REPORT_TIMEZONE:-Asia/Dubai}
 
     networks:
       - internal
@@ -163,6 +177,7 @@ services:
       - redis
       - map-storage
       - oauth-guard
+      - virtual-campus-db
 
     labels:
       - traefik.enable=true
@@ -181,6 +196,13 @@ services:
       - traefik.http.routers.play.service=play
 
       - traefik.http.services.play.loadbalancer.server.port=3000
+
+      # 1122 admin analytics API must reach play, not oauth-guard's generic /api router.
+      - traefik.http.routers.play-1122-admin-api.rule=Host(`${DOMAIN:-play.1122.ae}`) && PathPrefix(`/api/1122/admin`)
+      - traefik.http.routers.play-1122-admin-api.entrypoints=websecure
+      - traefik.http.routers.play-1122-admin-api.tls.certresolver=letsencrypt
+      - traefik.http.routers.play-1122-admin-api.priority=120
+      - traefik.http.routers.play-1122-admin-api.service=play
 
       # 🔌 WEBSOCKET
       - traefik.http.routers.play-ws.rule=Host(`${DOMAIN:-play.1122.ae}`) && PathPrefix(`/ws/`)
@@ -231,6 +253,18 @@ services:
       - internal
     restart: unless-stopped
 
+  virtual-campus-db:
+    image: postgres:16
+    environment:
+      - POSTGRES_DB=virtual_campus
+      - POSTGRES_USER=virtual_campus_user
+      - POSTGRES_PASSWORD=${VC_ANALYTICS_DB_PASSWORD:-virtual_campus_password}
+    volumes:
+      - virtual-campus-db-data:/var/lib/postgresql/data
+    networks:
+      - internal
+    restart: unless-stopped
+
   map-storage:
     image: thecodingmachine/workadventure-map-storage:v1.25.1
     environment:
@@ -257,4 +291,5 @@ volumes:
   admin-data:
   oauth-runtime:
   redisdata:
+  virtual-campus-db-data:
   map-storage-data:

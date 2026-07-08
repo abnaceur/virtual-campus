@@ -1,0 +1,203 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AvailabilityStatus } from "@workadventure/messages";
+import type { SubMessage } from "@workadventure/messages";
+import type { SocketData } from "../../src/pusher/models/Websocket/SocketData";
+import { STAFF_BADGE_PLAYER_VARIABLE } from "../../src/1122/StaffBadge";
+
+function setPusherEnv() {
+    process.env.SECRET_KEY = "test-secret";
+    process.env.API_URL = "back:50051";
+    process.env.MAP_STORAGE_API_TOKEN = "map-token";
+    process.env.UPLOADER_URL = "http://uploader.test";
+    process.env.ICON_URL = "http://icon.test";
+    process.env.PUSHER_URL = "http://play.test";
+    process.env.FRONT_URL = "http://front.test";
+    process.env.ALLOWED_CORS_ORIGIN = "*";
+    process.env.VC_ANALYTICS_HASH_SECRET = "analytics-secret";
+    process.env.VC_ANALYTICS_BATCH_SIZE = "1";
+    process.env.VC_ANALYTICS_FLUSH_INTERVAL_MS = "100";
+    process.env.VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS = "30";
+    process.env.VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD = "320";
+}
+
+function socketData(overrides: Partial<SocketData> = {}): SocketData {
+    return {
+        rejected: false,
+        disconnecting: false,
+        token: "",
+        roomId: "room-1",
+        userUuid: "user-1",
+        isLogged: true,
+        ipAddress: "127.0.0.1",
+        name: "Ada",
+        characterTextures: [],
+        position: { x: 10, y: 20, direction: "down", moving: false },
+        viewport: { top: 0, right: 100, bottom: 100, left: 0 },
+        availabilityStatus: AvailabilityStatus.ONLINE,
+        tabId: "tab-1",
+        messages: [],
+        tags: ["student"],
+        visitCardUrl: null,
+        userRoomToken: undefined,
+        activatedInviteUser: true,
+        canEdit: false,
+        spaceUserId: "",
+        emitInBatch: () => undefined,
+        batchedMessages: { event: "", payload: [] },
+        batchTimeout: null,
+        listenedZones: new Set(),
+        pusherRoom: undefined,
+        spaces: new Set(),
+        joinSpacesPromise: new Map(),
+        world: "world-1",
+        currentChatRoomArea: [],
+        roomName: "Main",
+        microphoneState: true,
+        cameraState: false,
+        attendeesState: false,
+        queryAbortControllers: new Map(),
+        canRecord: false,
+        keepAliveInterval: undefined,
+        ...overrides,
+    };
+}
+
+function makeSocket(overrides: Partial<SocketData> = {}): {
+    socket: { getUserData: () => SocketData };
+    emitted: SubMessage[];
+    data: SocketData;
+} {
+    const emitted: SubMessage[] = [];
+    const data = socketData({
+        emitInBatch: (payload) => {
+            emitted.push(payload);
+        },
+        ...overrides,
+    });
+
+    return {
+        socket: { getUserData: () => data },
+        emitted,
+        data,
+    };
+}
+
+describe("1122 virtual campus analytics", () => {
+    beforeEach(() => {
+        vi.resetModules();
+        setPusherEnv();
+    });
+
+    it("tracks attendance session lifecycle and daily rollup", async () => {
+        const { attendanceSessionService } = await import("../../src/pusher/1122/analytics/AttendanceSessionService");
+        const { analyticsRepository } = await import("../../src/pusher/1122/db/Database");
+        const data = socketData({ userUuid: "attendance-user" });
+
+        const sessionId = await attendanceSessionService.startSession(data, { userAgent: "vitest" });
+        attendanceSessionService.markJoined(sessionId);
+        attendanceSessionService.closeSession(sessionId, "test_closed");
+
+        await vi.waitFor(async () => {
+            const sessions = await analyticsRepository.listSessions({
+                userUuid: "attendance-user",
+                limit: 10,
+                offset: 0,
+            });
+            expect(sessions[0]?.joinStatus).toBe("closed");
+            expect(sessions[0]?.durationSeconds).toBeGreaterThanOrEqual(0);
+            const daily = await analyticsRepository.listDailyAttendance({
+                userUuid: "attendance-user",
+                limit: 10,
+                offset: 0,
+            });
+            expect(daily).toHaveLength(1);
+            expect(daily[0].sessionsCount).toBe(1);
+        });
+    });
+
+    it("merges OAuth tags with admin-assigned tags", async () => {
+        const { userTagService } = await import("../../src/pusher/1122/tags/UserTagService");
+
+        await userTagService.assignTag("tagged-user", "staff", "admin-user");
+
+        await expect(userTagService.getEffectiveTags("tagged-user", ["student", "admin"])).resolves.toEqual([
+            "admin",
+            "staff",
+            "student",
+        ]);
+    });
+
+    it("captures sanitized interaction events and samples movement", async () => {
+        const { interactionCaptureService } = await import("../../src/pusher/1122/analytics/InteractionCaptureService");
+        const { analyticsRepository } = await import("../../src/pusher/1122/db/Database");
+        const data = socketData({ userUuid: "interaction-user" });
+        const socket = { getUserData: () => data };
+
+        interactionCaptureService.captureInteractionFromSocket(socket as never, "reportPlayerMessage", {
+            reportedUserUuid: "target-user",
+            access_token: "must-not-be-stored",
+        });
+        interactionCaptureService.captureMovementIfSampled(socket as never);
+        await interactionCaptureService.flush();
+
+        const events = await analyticsRepository.listInteractionEvents({
+            actorUserUuid: "interaction-user",
+            limit: 10,
+            offset: 0,
+        });
+        expect(events.map((event) => event.eventType)).toContain("reportPlayerMessage");
+        expect(events.map((event) => event.eventType)).toContain("user_moved_sampled");
+        expect(events[0].metadata).not.toHaveProperty("access_token");
+    });
+
+    it("pushes live staff badge updates to online users without reconnect", async () => {
+        const { socketManager } = await import("../../src/pusher/services/SocketManager");
+
+        const staff = makeSocket({
+            userUuid: "staff-user",
+            userId: 41,
+            tags: ["student"],
+        });
+        const observer = makeSocket({
+            userUuid: "observer-user",
+            userId: 99,
+            tags: ["student"],
+        });
+
+        (socketManager as unknown as { rooms: Map<string, { getListeners: () => Set<unknown> }> }).rooms = new Map([
+            [
+                "room-1",
+                {
+                    getListeners: () => new Set([staff.socket, observer.socket]),
+                },
+            ],
+        ]);
+
+        socketManager.emitStaffBadgeLiveUpdate("staff-user", true);
+
+        expect(staff.data.tags).toContain("staff");
+        expect(observer.data.tags).not.toContain("staff");
+
+        const staffUpdate = observer.emitted.at(-1)?.message;
+        expect(staffUpdate?.$case).toBe("playerDetailsUpdatedMessage");
+        if (!staffUpdate || staffUpdate.$case !== "playerDetailsUpdatedMessage") {
+            throw new Error("Expected player details updated message");
+        }
+        expect(staffUpdate.playerDetailsUpdatedMessage.userId).toBe(41);
+        expect(staffUpdate.playerDetailsUpdatedMessage.details?.setVariable).toMatchObject({
+            name: STAFF_BADGE_PLAYER_VARIABLE,
+            value: "true",
+            public: true,
+            persist: false,
+        });
+
+        socketManager.emitStaffBadgeLiveUpdate("staff-user", false);
+        expect(staff.data.tags).not.toContain("staff");
+        const removedUpdate = observer.emitted.at(-1)?.message;
+        expect(removedUpdate?.$case).toBe("playerDetailsUpdatedMessage");
+        if (!removedUpdate || removedUpdate.$case !== "playerDetailsUpdatedMessage") {
+            throw new Error("Expected player details updated message");
+        }
+        expect(removedUpdate.playerDetailsUpdatedMessage.details?.setVariable?.value).toBe("false");
+    }, 15000);
+});

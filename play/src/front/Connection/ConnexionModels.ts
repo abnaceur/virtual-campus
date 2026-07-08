@@ -26,6 +26,7 @@ export interface MessageUserJoined {
     userUuid: string;
     outlineColor: number | undefined;
     variables: Map<string, unknown>;
+    tags: string[];
     chatID?: string;
     sayMessage?: SayMessage;
     activate?: () => void;

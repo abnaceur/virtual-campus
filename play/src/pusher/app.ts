@@ -31,6 +31,7 @@ import { WokaService } from "./services/WokaService";
 import { UserController } from "./controllers/UserController";
 import { MatrixRoomAreaController } from "./controllers/MatrixRoomAreaController";
 import { LocalScriptController } from "./controllers/LocalScriptController";
+import { Admin1122Controller } from "./1122/admin/Admin1122Controller";
 
 class App {
     private readonly app: Application;
@@ -105,6 +106,7 @@ class App {
         new FrontController(this.app);
         new UserController(this.app);
         new MatrixRoomAreaController(this.app);
+        new Admin1122Controller(this.app);
 
         const staticOptions = {
             extensions: [
