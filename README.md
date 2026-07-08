@@ -6,7 +6,6 @@
 
 
 WorkAdventure is a platform that allows you to design **fully customizable collaborative virtual worlds** (metaverse). 
-
 With your own avatar, you can **interact spontaneously** with your colleagues, clients, partners (using a **video-chat system**, triggered when you approach someone).
 Imagine **all types of immersive experiences** (recruitments, onboarding, trainings, digital workplace, internal/external events) on desktop, mobile or tablet.
 
@@ -67,6 +66,14 @@ Run:
 cp .env.template .env
 docker-compose up
 ```
+
+For the 1122 HTTPS local domains, create trusted local certificates before starting the stack:
+
+```console
+bash scripts/setup-local-certs.sh
+```
+
+The script installs `mkcert` when it is missing. On Debian/Ubuntu, it first installs `libnss3-tools` through apt and then falls back to the official `mkcert` binary when the `mkcert` apt package is not available in the configured repositories.
 
 The environment will start with the OIDC mock server enabled by default.
 
