@@ -311,6 +311,11 @@ export class AuthenticateController extends BaseHttpController {
             if (!email) {
                 throw new Error("No email in the response");
             }
+            if (!userInfo.username) {
+                throw new Error(
+                    "OAuth profile is missing git_username. Cannot create a Virtual Campus player username."
+                );
+            }
             const authToken = await jwtTokenManager.createAuthToken(
                 email,
                 userInfo?.access_token,

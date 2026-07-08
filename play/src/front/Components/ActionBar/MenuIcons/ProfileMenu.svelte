@@ -72,7 +72,8 @@
     ];
 
     function showWokaNameMenuItem() {
-        return connectionManager.currentRoom?.opidWokaNamePolicy !== "force_opid";
+        const policy = connectionManager.currentRoom?.opidWokaNamePolicy;
+        return policy !== "force_opid" && policy !== "openid_nickname";
     }
 
     function openEditNameScene() {

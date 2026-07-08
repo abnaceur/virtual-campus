@@ -2,18 +2,21 @@
     import type { Game } from "../../Phaser/Game/Game";
     import type { LoginScene } from "../../Phaser/Login/LoginScene";
     import { LoginSceneName } from "../../Phaser/Login/LoginScene";
-    import { MAX_USERNAME_LENGTH } from "../../Enum/EnvironmentVariable";
+    import { MAX_USERNAME_LENGTH, ENABLE_OPENID } from "../../Enum/EnvironmentVariable";
     import logoImg from "../images/1122-logo.png";
     import bgMap from "../images/map-exemple.png";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { LL, locale } from "../../../i18n/i18n-svelte";
     import { NameNotValidError, NameTooLongError } from "../../Exception/NameError";
+    import { localUserStore } from "../../Connection/LocalUserStore";
 
     export let game: Game;
 
     const loginScene = game.scene.getScene(LoginSceneName) as LoginScene;
 
-    let name = gameManager.getPlayerName() || "";
+    const oauthUsername = ENABLE_OPENID ? localUserStore.getOAuthUsername() : undefined;
+    const isOauthUsernameLocked = Boolean(oauthUsername);
+    let name = oauthUsername || gameManager.getPlayerName() || "";
     let startValidating = false;
     let errorName = "";
 
@@ -65,7 +68,7 @@
     async function submit() {
         startValidating = true;
 
-        let finalName = name.trim();
+        const finalName = isOauthUsernameLocked ? oauthUsername ?? "" : name.trim();
         if (finalName !== "") {
             try {
                 await loginScene.login(finalName);
@@ -119,11 +122,18 @@
                 autofocus
                 maxlength={MAX_USERNAME_LENGTH}
                 bind:value={name}
+                disabled={isOauthUsernameLocked}
+                readonly={isOauthUsernameLocked}
                 on:keypress={() => {
                     startValidating = true;
                 }}
                 class:border-danger={(name.trim() === "" && startValidating) || errorName !== ""}
             />
+            {#if isOauthUsernameLocked}
+                <p class="text-xs text-white/70 pt-2 mb-0">
+                    Your Virtual Campus name is managed by your 1122 Git username.
+                </p>
+            {/if}
             {#if (name.trim() === "" && startValidating) || errorName !== ""}
                 <p class="err text-xs text-danger italic pt-2 mb-0">
                     {#if errorName}{errorName}{:else}{$LL.login.input.name.empty()}{/if}

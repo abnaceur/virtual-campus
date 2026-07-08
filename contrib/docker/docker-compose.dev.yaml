@@ -153,6 +153,9 @@ services:
       MAP_STORAGE_API_TOKEN: ${MAP_STORAGE_API_TOKEN:-dev-map-storage-token}
       API_URL: back:50051
       DISABLE_ANONYMOUS: ${DISABLE_ANONYMOUS:-false}
+      OPENID_SCOPE: ${OPENID_SCOPE:-openid email profile cursus}
+      OPENID_USERNAME_CLAIM: ${OPENID_USERNAME_CLAIM:-git_username}
+      OPENID_WOKA_NAME_POLICY: ${OPENID_WOKA_NAME_POLICY:-openid_nickname}
       PUBLIC_MAP_STORAGE_URL: ${PUBLIC_URL_SCHEME:-https}://map-storage.1122.localhost
       INTERNAL_MAP_STORAGE_URL: http://map-storage:3000
       REDIS_HOST: redis

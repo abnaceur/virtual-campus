@@ -85,6 +85,7 @@ interface PlayerVariable {
 class LocalUserStore {
     private jwt: JwtAuthToken | undefined;
     private name: string | undefined;
+    private oauthUsername: string | undefined;
 
     saveUser(localUser: LocalUser) {
         localStorage.setItem("localUser", JSON.stringify(localUser));
@@ -106,6 +107,15 @@ class LocalUserStore {
         }
         const value = localStorage.getItem(playerNameKey) || "";
         return isUserNameValid(value) ? value : null;
+    }
+
+    setOAuthUsername(name: string): void {
+        this.oauthUsername = name;
+        this.setName(name);
+    }
+
+    getOAuthUsername(): string | undefined {
+        return this.oauthUsername;
     }
 
     setPlayerCharacterIndex(playerCharacterIndex: number): void {
@@ -323,6 +333,7 @@ class LocalUserStore {
             this.jwt = JwtAuthToken.parse(LocalUserStore.parseJwt(value));
         } else {
             localStorage.removeItem(authToken);
+            this.oauthUsername = undefined;
         }
     }
 

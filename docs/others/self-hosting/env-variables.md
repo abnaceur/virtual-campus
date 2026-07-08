@@ -129,6 +129,23 @@ Environment variables for the Play service (frontend and pusher).
 | `LIVEKIT_RECORDING_S3_REGION` | No | The S3 region for Livekit recording. |
 | `LIVEKIT_RECORDING_S3_CDN_ENDPOINT` | No | The S3 CDN endpoint for Livekit recording. |
 | `BACKGROUND_TRANSFORMER_ENGINE` | No | Virtual background transformer engine: 'tasks-vision' (GPU-accelerated, experimental) or 'selfie-segmentation' (CPU-based, stable). Currently defaults to 'selfie-segmentation'; 'tasks-vision' is intended as the future default once considered stable. |
+| `VC_ADMIN_ENABLED` | No | Enable the 1122 virtual campus admin API. |
+| `VC_ANALYTICS_ENABLED` | No | Enable 1122 virtual campus attendance and interaction analytics. |
+| `VC_ANALYTICS_DB_URL` | No | Database URL for durable 1122 analytics storage. |
+| `VC_ANALYTICS_RETENTION_DAYS` | No | Retention period in days for detailed 1122 analytics events. |
+| `VC_ANALYTICS_HASH_SECRET` | No | Secret used to hash IP addresses and user agents for 1122 analytics. |
+| `VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS` | No | Minimum seconds between sampled movement analytics events. |
+| `VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD` | No | Minimum movement distance in pixels before recording a movement analytics event. |
+| `VC_ANALYTICS_BATCH_SIZE` | No | Batch size for asynchronous 1122 interaction analytics writes. |
+| `VC_ANALYTICS_FLUSH_INTERVAL_MS` | No | Flush interval for asynchronous 1122 interaction analytics writes. |
+| `VC_ANALYTICS_MAX_QUEUE_SIZE` | No | Maximum queued 1122 interaction analytics events before dropping low-priority events. |
+| `VC_ANALYTICS_CAPTURE_INTERACTIONS` | No | Capture 1122 user interaction events. |
+| `VC_ANALYTICS_CAPTURE_MOVEMENT` | No | Capture sampled 1122 movement events. |
+| `VC_STAFF_BADGE_ENABLED` | No | Enable staff badge metadata for users with the staff tag. |
+| `VC_STAFF_BADGE_LABEL` | No | Staff badge label. |
+| `VC_STAFF_BADGE_BACKGROUND` | No | Staff badge background color. |
+| `VC_STAFF_BADGE_TEXT` | No | Staff badge text color. |
+| `VC_REPORT_TIMEZONE` | No | 1122 report timezone. |
 
 ## Back Service
 

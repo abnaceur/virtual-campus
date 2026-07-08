@@ -6,6 +6,7 @@ import { analyticsClient } from "../../Administration/AnalyticsClient";
 import { isUserNameTooLong, isUserNameValid } from "../../Connection/LocalUserUtils";
 import { NameNotValidError, NameTooLongError } from "../../Exception/NameError";
 import { hasCapability } from "../../Connection/Capabilities";
+import { ENABLE_OPENID } from "../../Enum/EnvironmentVariable";
 import { ResizableScene } from "./ResizableScene";
 
 export const LoginSceneName = "LoginScene";
@@ -44,6 +45,11 @@ export class LoginScene extends ResizableScene {
     }
 
     public async login(name: string): Promise<void> {
+        const oauthUsername = ENABLE_OPENID ? localUserStore.getOAuthUsername() : undefined;
+        if (oauthUsername) {
+            name = oauthUsername;
+        }
+
         if (isUserNameTooLong(name)) {
             throw new NameTooLongError();
         }

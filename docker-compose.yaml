@@ -82,9 +82,10 @@ services:
       OPENID_CLIENT_SECRET: authorization-code-client-secret
       OPENID_CLIENT_ISSUER: http://oidc.workadventure.localhost
       OPENID_PROFILE_SCREEN_PROVIDER: ${OPENID_PROFILE_SCREEN_PROVIDER:-}
-      OPENID_SCOPE: profile openid email tags-scope
+      OPENID_SCOPE: ${OPENID_SCOPE:-openid email profile cursus}
       OPENID_PROMPT: ${OPENID_PROMPT:-}
-      OPENID_USERNAME_CLAIM: ${OPENID_USERNAME_CLAIM:-}
+      OPENID_USERNAME_CLAIM: ${OPENID_USERNAME_CLAIM:-git_username}
+      OPENID_WOKA_NAME_POLICY: ${OPENID_WOKA_NAME_POLICY:-openid_nickname}
       OPENID_LOCALE_CLAIM: ${OPENID_LOCALE_CLAIM:-}
       OPENID_LOGOUT_REDIRECT_URL: "${OPENID_LOGOUT_REDIRECT_URL:-}"
 

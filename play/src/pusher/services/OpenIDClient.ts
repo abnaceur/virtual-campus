@@ -15,6 +15,7 @@ import {
     SECRET_KEY,
     OPID_TAGS_CLAIM,
 } from "../enums/EnvironmentVariable";
+import { resolveOpenIDUsername } from "./OpenIDUsername";
 
 custom.setHttpOptionsDefaults({
     timeout: 50000,
@@ -123,7 +124,8 @@ class OpenIDClient {
         email: string;
         sub: string;
         access_token: string;
-        username: string;
+        username: string | undefined;
+        git_username?: string;
         locale: string;
         matrix_url: string | undefined;
         matrix_identity_provider: string | undefined;
@@ -160,12 +162,15 @@ class OpenIDClient {
                         },
                     })
                     .then((res) => {
+                        const { username, gitUsername } = resolveOpenIDUsername(res, OPID_USERNAME_CLAIM);
+
                         return {
                             ...res,
                             email: res.email ?? "",
                             sub: res.sub,
                             access_token: tokenSet.access_token ?? "",
-                            username: res[OPID_USERNAME_CLAIM] as string,
+                            username,
+                            git_username: gitUsername,
                             locale: res[OPID_LOCALE_CLAIM] as string,
                             tags: res[OPID_TAGS_CLAIM] as string[],
                             matrix_url: res.matrix_url as string | undefined,

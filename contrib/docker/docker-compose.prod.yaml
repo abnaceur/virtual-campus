@@ -142,6 +142,9 @@ services:
       - FRONT_URL=/
       - START_ROOM_URL=/_/global/workadventure.github.io/map-starter-kit/office.tmj
       - DISABLE_ANONYMOUS=false
+      - OPENID_SCOPE=${OPENID_SCOPE:-openid email profile cursus}
+      - OPENID_USERNAME_CLAIM=${OPENID_USERNAME_CLAIM:-git_username}
+      - OPENID_WOKA_NAME_POLICY=${OPENID_WOKA_NAME_POLICY:-openid_nickname}
       - MAX_PER_GROUP=4
       - JITSI_URL=${JITSI_URL}
       - JITSI_PRIVATE_MODE=false

@@ -715,11 +715,16 @@ class ConnectionManager {
         }
 
         const opidWokaNamePolicy = this.currentRoom?.opidWokaNamePolicy;
+        if (ENABLE_OPENID && username != undefined) {
+            // The authenticated OpenID identity is authoritative. This also replaces
+            // a name left in localStorage by an earlier anonymous session.
+            localUserStore.setOAuthUsername(username);
+        }
         if (username != undefined && opidWokaNamePolicy != undefined) {
             if (hasCapability("api/save-name")) {
                 gameManager.setPlayerName(username);
             } else {
-                if (opidWokaNamePolicy === "force_opid") {
+                if (opidWokaNamePolicy === "force_opid" || opidWokaNamePolicy === "openid_nickname") {
                     gameManager.setPlayerName(username);
                 } else if (opidWokaNamePolicy === "allow_override_opid" && localUserStore.getName() == undefined) {
                     gameManager.setPlayerName(username);
