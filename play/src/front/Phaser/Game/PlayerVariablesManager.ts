@@ -1,8 +1,11 @@
 import type { SetPlayerVariableMessage } from "@workadventure/messages";
+import { get } from "svelte/store";
 import type { RoomConnection } from "../../Connection/RoomConnection";
 import { iframeListener } from "../../Api/IframeListener";
 import type { SetPlayerVariableEvent } from "../../Api/Events/SetPlayerVariableEvent";
 import { localUserStore } from "../../Connection/LocalUserStore";
+import { gameSceneStore } from "../../Stores/GameSceneStore";
+import { STAFF_BADGE_PLAYER_VARIABLE } from "../../../1122/StaffBadge";
 import type { IframeEventDispatcher } from "./IframeEventDispatcher";
 
 /**
@@ -77,8 +80,24 @@ export class PlayerVariablesManager {
 
         this._variables.set(key, setVariable.value);
 
+        if (key === STAFF_BADGE_PLAYER_VARIABLE) {
+            this.updateCurrentPlayerStaffBadge(setVariable.value);
+        }
+
         // Dispatch to other iframes
         iframeListener.dispatchPlayerVariableToOtherIframes(key, setVariable.value, null);
+    }
+
+    private updateCurrentPlayerStaffBadge(serializedValue: string): void {
+        let enabled = false;
+        try {
+            enabled = Boolean(JSON.parse(serializedValue));
+        } catch (_error) {
+            enabled = serializedValue === "true";
+        }
+
+        const gameScene = get(gameSceneStore);
+        gameScene?.CurrentPlayer?.setStaffBadge(enabled);
     }
 
     public close(): void {
