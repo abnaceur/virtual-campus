@@ -5,7 +5,14 @@ import { iframeListener } from "../../Api/IframeListener";
 import type { SetPlayerVariableEvent } from "../../Api/Events/SetPlayerVariableEvent";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import { gameSceneStore } from "../../Stores/GameSceneStore";
-import { STAFF_BADGE_PLAYER_VARIABLE } from "../../../1122/StaffBadge";
+import {
+    DEFAULT_STAFF_VISUAL_TAG,
+    STAFF_BADGE_PLAYER_VARIABLE,
+    VISUAL_TAG_PLAYER_VARIABLE,
+    normalizeVisualTagPayload,
+    toStaffBadgeOptions,
+} from "../../../1122/StaffBadge";
+import type { VisualTagPayload } from "../../../1122/StaffBadge";
 import type { IframeEventDispatcher } from "./IframeEventDispatcher";
 
 /**
@@ -25,6 +32,8 @@ export class PlayerVariablesManager {
             // TODO: should we save user data in local storage or not at all?
             //localUserStore.setUserProperty(event.key, event.value);
         });
+
+        this.initialiseCurrentPlayerVisualBadge();
 
         // TODO: We should be allowed to receive details for users with the same UUID as me on the same map or same world.
         // So we probably need a special message here (or we should listen to the Update message on our own uuid?)
@@ -80,7 +89,9 @@ export class PlayerVariablesManager {
 
         this._variables.set(key, setVariable.value);
 
-        if (key === STAFF_BADGE_PLAYER_VARIABLE) {
+        if (key === VISUAL_TAG_PLAYER_VARIABLE) {
+            this.updateCurrentPlayerVisualBadge(normalizeVisualTagPayload(setVariable.value));
+        } else if (key === STAFF_BADGE_PLAYER_VARIABLE) {
             this.updateCurrentPlayerStaffBadge(setVariable.value);
         }
 
@@ -88,7 +99,35 @@ export class PlayerVariablesManager {
         iframeListener.dispatchPlayerVariableToOtherIframes(key, setVariable.value, null);
     }
 
+    private initialiseCurrentPlayerVisualBadge(): void {
+        const initialVisualTag = normalizeVisualTagPayload(this._variables.get(VISUAL_TAG_PLAYER_VARIABLE));
+        if (initialVisualTag) {
+            this.updateCurrentPlayerVisualBadge(initialVisualTag);
+            return;
+        }
+
+        if (this.roomConnection.hasTag("staff")) {
+            this.updateCurrentPlayerVisualBadge(DEFAULT_STAFF_VISUAL_TAG);
+        }
+    }
+
+    private updateCurrentPlayerVisualBadge(visualTag: VisualTagPayload | undefined): void {
+        const gameScene = get(gameSceneStore);
+        if (!visualTag) {
+            gameScene?.CurrentPlayer?.setStaffBadge(false);
+            return;
+        }
+
+        gameScene?.CurrentPlayer?.setStaffBadge(true, toStaffBadgeOptions(visualTag));
+    }
+
     private updateCurrentPlayerStaffBadge(serializedValue: string): void {
+        const visualTag = normalizeVisualTagPayload(this._variables.get(VISUAL_TAG_PLAYER_VARIABLE));
+        if (visualTag) {
+            this.updateCurrentPlayerVisualBadge(visualTag);
+            return;
+        }
+
         let enabled = false;
         try {
             enabled = Boolean(JSON.parse(serializedValue));
@@ -96,8 +135,7 @@ export class PlayerVariablesManager {
             enabled = serializedValue === "true";
         }
 
-        const gameScene = get(gameSceneStore);
-        gameScene?.CurrentPlayer?.setStaffBadge(enabled);
+        this.updateCurrentPlayerVisualBadge(enabled ? DEFAULT_STAFF_VISUAL_TAG : undefined);
     }
 
     public close(): void {
