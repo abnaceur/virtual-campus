@@ -25,8 +25,9 @@ import chat from "../../Components/images/chat.png";
 import { userIsConnected } from "../../Stores/MenuStore";
 import RequiresLoginForChatModal from "../../Chat/Components/RequiresLoginForChatModal.svelte";
 import { analyticsClient } from "../../Administration/AnalyticsClient";
-import { IconCamera, IconUserPlus } from "@wa-icons";
 import { DEFAULT_STAFF_VISUAL_TAG, toStaffBadgeOptions } from "../../../1122/StaffBadge";
+import type { VisualTagPayload } from "../../../1122/StaffBadge";
+import { IconCamera, IconUserPlus } from "@wa-icons";
 
 export enum RemotePlayerEvent {
     Clicked = "Clicked",
@@ -62,7 +63,8 @@ export class RemotePlayer extends Character implements ActivatableInterface {
         activationRadius?: number,
         private chatID: string | undefined = undefined,
         sayMessage?: SayMessage,
-        tags: string[] = []
+        tags: string[] = [],
+        visualTag?: VisualTagPayload
     ) {
         super(Scene, x, y, texturesPromise, name, direction, moving, 1, true, companionTexturePromise);
 
@@ -76,7 +78,10 @@ export class RemotePlayer extends Character implements ActivatableInterface {
         if (sayMessage) {
             this.say(sayMessage.message, sayMessage.type);
         }
-        this.setStaffBadge(tags.includes("staff"), toStaffBadgeOptions(DEFAULT_STAFF_VISUAL_TAG));
+        this.setStaffBadge(
+            visualTag !== undefined || tags.includes("staff"),
+            toStaffBadgeOptions(visualTag ?? DEFAULT_STAFF_VISUAL_TAG)
+        );
 
         this.bindEventHandlers();
         this.pathFollowingUpdateCallback = this.followPath.bind(this);

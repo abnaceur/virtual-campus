@@ -1,4 +1,5 @@
 import type { AvailabilityStatus, SayMessage } from "@workadventure/messages";
+import type { VisualTagPayload } from "../../../1122/StaffBadge";
 import type { CompanionTextureDescriptionInterface } from "../Companion/CompanionTextures";
 import type { WokaTextureDescriptionInterface } from "../Entity/PlayerTextures";
 
@@ -14,6 +15,7 @@ export interface PlayerInterface {
     color?: string | null;
     outlineColor?: number;
     tags?: string[];
+    visualTag?: VisualTagPayload;
     isLogged?: boolean;
     chatID?: string;
     sayMessage?: SayMessage;

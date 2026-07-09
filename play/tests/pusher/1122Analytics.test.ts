@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { SubMessage } from "@workadventure/messages";
 import type { SocketData } from "../../src/pusher/models/Websocket/SocketData";
-import { STAFF_BADGE_PLAYER_VARIABLE } from "../../src/1122/StaffBadge";
+import { STAFF_BADGE_PLAYER_VARIABLE, VISUAL_TAG_PLAYER_VARIABLE } from "../../src/1122/StaffBadge";
 
 function setPusherEnv() {
     process.env.SECRET_KEY = "test-secret";
@@ -294,4 +294,103 @@ describe("1122 virtual campus analytics", () => {
         }
         expect(removedUpdate.playerDetailsUpdatedMessage.details?.setVariable?.value).toBe("false");
     }, 15000);
+
+    it("clears in-memory tags when the live visual tag update has no remaining tags", async () => {
+        const { socketManager } = await import("../../src/pusher/services/SocketManager");
+
+        const staff = makeSocket({
+            userUuid: "staff-user",
+            userId: 41,
+            tags: ["staff"],
+        });
+
+        (socketManager as unknown as { rooms: Map<string, { getListeners: () => Set<unknown> }> }).rooms = new Map([
+            [
+                "room-1",
+                {
+                    getListeners: () => new Set([staff.socket]),
+                },
+            ],
+        ]);
+
+        socketManager.emitVisualTagLiveUpdate("staff-user", undefined, []);
+
+        expect(staff.data.tags).toEqual([]);
+        expect(staff.emitted.at(-1)?.message).toMatchObject({
+            $case: "playerDetailsUpdatedMessage",
+            playerDetailsUpdatedMessage: {
+                userId: 41,
+                details: {
+                    setVariable: {
+                        name: STAFF_BADGE_PLAYER_VARIABLE,
+                        value: "false",
+                    },
+                },
+            },
+        });
+    });
+
+    it("pushes the primary visual tag variables after a user joins with existing tags", async () => {
+        const { userTagService } = await import("../../src/pusher/1122/tags/UserTagService");
+        const { socketManager } = await import("../../src/pusher/services/SocketManager");
+
+        await userTagService.createTag(
+            {
+                slug: "teacher",
+                label: "Teacher",
+                description: "Teaching staff",
+                category: "community",
+                color: "#0F766E",
+                textColor: "#FFFFFF",
+                visualBadgeEnabled: true,
+                system: false,
+                active: true,
+                sortOrder: 60,
+            },
+            "admin-user"
+        );
+
+        const teacher = makeSocket({
+            userUuid: "teacher-user",
+            userId: 42,
+            tags: ["student", "teacher"],
+            pusherRoom: {} as never,
+        });
+        const observer = makeSocket({
+            userUuid: "observer-user",
+            userId: 99,
+            tags: ["student"],
+        });
+
+        (socketManager as unknown as { rooms: Map<string, { getListeners: () => Set<unknown> }> }).rooms = new Map([
+            [
+                "room-1",
+                {
+                    getListeners: () => new Set([teacher.socket, observer.socket]),
+                },
+            ],
+        ]);
+
+        await socketManager.emitJoinedUserVisualTagUpdate(teacher.data, false);
+
+        const visualUpdate = observer.emitted.find((payload) => {
+            const message = payload.message;
+            return (
+                message?.$case === "playerDetailsUpdatedMessage" &&
+                message.playerDetailsUpdatedMessage.details?.setVariable?.name === VISUAL_TAG_PLAYER_VARIABLE
+            );
+        })?.message;
+
+        expect(visualUpdate?.$case).toBe("playerDetailsUpdatedMessage");
+        if (!visualUpdate || visualUpdate.$case !== "playerDetailsUpdatedMessage") {
+            throw new Error("Expected visual tag update");
+        }
+        expect(visualUpdate.playerDetailsUpdatedMessage.userId).toBe(42);
+        expect(JSON.parse(visualUpdate.playerDetailsUpdatedMessage.details?.setVariable?.value ?? "null")).toEqual({
+            slug: "teacher",
+            label: "TEACHER",
+            color: "#0F766E",
+            textColor: "#FFFFFF",
+        });
+    });
 });

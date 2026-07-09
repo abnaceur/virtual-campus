@@ -11,9 +11,11 @@ import {
     VISUAL_TAG_PLAYER_VARIABLE,
     normalizeVisualTagPayload,
 } from "../../../1122/StaffBadge";
+import type { VisualTagPayload } from "../../../1122/StaffBadge";
 
 export interface RemotePlayerData extends MessageUserJoined {
     showVoiceIndicator: boolean;
+    visualTag?: VisualTagPayload;
 }
 
 export type PlayerDetailsUpdate = {
@@ -50,6 +52,7 @@ export class RemotePlayersRepository {
         const player = {
             ...userJoinedMessage,
             showVoiceIndicator: false,
+            visualTag: normalizeVisualTagPayload(userJoinedMessage.variables.get(VISUAL_TAG_PLAYER_VARIABLE)),
         };
         this.remotePlayersData.set(userJoinedMessage.userId, player);
 
@@ -162,7 +165,8 @@ export class RemotePlayersRepository {
             const value = RoomConnection.unserializeVariable(details.setVariable.value);
             player.variables.set(details.setVariable.name, value);
             if (details.setVariable.name === VISUAL_TAG_PLAYER_VARIABLE) {
-                player.variables.set(STAFF_BADGE_PLAYER_VARIABLE, Boolean(normalizeVisualTagPayload(value)));
+                player.visualTag = normalizeVisualTagPayload(value);
+                player.variables.set(STAFF_BADGE_PLAYER_VARIABLE, Boolean(player.visualTag));
                 updateStruct.updated.staffBadge = true;
             }
             if (details.setVariable.name === STAFF_BADGE_PLAYER_VARIABLE) {

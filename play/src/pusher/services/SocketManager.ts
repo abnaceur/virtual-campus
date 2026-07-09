@@ -71,6 +71,7 @@ import type { UpgradeFailedData } from "../controllers/IoSocketController";
 import { eventProcessor } from "../models/eventProcessorInit";
 import { attendanceSessionService } from "../1122/analytics/AttendanceSessionService";
 import { interactionCaptureService } from "../1122/analytics/InteractionCaptureService";
+import { userTagService } from "../1122/tags/UserTagService";
 import { STAFF_BADGE_PLAYER_VARIABLE, VISUAL_TAG_PLAYER_VARIABLE } from "../../1122/StaffBadge";
 import { emitInBatch } from "./IoSocketHelpers";
 import { clientEventsEmitter } from "./ClientEventsEmitter";
@@ -258,7 +259,7 @@ export class SocketManager implements ZoneEventListener {
     public emitVisualTagLiveUpdate(
         userUuid: string,
         visualTag?: { slug: string; label: string; color: string; textColor: string },
-        tags: string[] = []
+        tags?: string[]
     ): void {
         for (const room of this.rooms.values()) {
             const listeners = Array.from(room.getListeners());
@@ -266,7 +267,7 @@ export class SocketManager implements ZoneEventListener {
 
             for (const affectedSocket of affectedSockets) {
                 const socketData = affectedSocket.getUserData();
-                if (tags.length > 0) {
+                if (tags !== undefined) {
                     socketData.tags = [...tags];
                 }
                 attendanceSessionService.heartbeat(socketData);
@@ -330,6 +331,36 @@ export class SocketManager implements ZoneEventListener {
         }
     }
 
+    public async emitJoinedUserVisualTagUpdate(socketData: SocketData, retryIfRoomMissing = true): Promise<void> {
+        if (socketData.userId === undefined) {
+            return;
+        }
+
+        if (socketData.pusherRoom === undefined && retryIfRoomMissing) {
+            setTimeout(() => {
+                this.emitJoinedUserVisualTagUpdate(socketData, false).catch((error) => {
+                    console.warn("1122 analytics: failed to push joined visual tag update", error);
+                });
+            }, 0);
+            return;
+        }
+
+        const primaryVisualTag = await userTagService.resolvePrimaryVisualTag(socketData.tags);
+
+        this.emitVisualTagLiveUpdate(
+            socketData.userUuid,
+            primaryVisualTag
+                ? {
+                      slug: primaryVisualTag.slug,
+                      label: primaryVisualTag.label.toUpperCase(),
+                      color: primaryVisualTag.color,
+                      textColor: primaryVisualTag.textColor,
+                  }
+                : undefined,
+            socketData.tags
+        );
+    }
+
     async handleJoinRoom(client: Socket): Promise<void> {
         const socketData = client.getUserData();
         const viewport = socketData.viewport;
@@ -378,6 +409,9 @@ export class SocketManager implements ZoneEventListener {
                             socketData.userId = message.message.roomJoinedMessage.currentUserId;
                             socketData.spaceUserId =
                                 socketData.roomId + "_" + message.message.roomJoinedMessage.currentUserId;
+                            this.emitJoinedUserVisualTagUpdate(socketData).catch((error) => {
+                                console.warn("1122 analytics: failed to push joined visual tag update", error);
+                            });
 
                             // If this is the first message sent, send back the viewport.
                             this.handleViewport(client, viewport);
