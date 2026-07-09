@@ -93,16 +93,38 @@ function parseTokenResponse(data) {
     raw: data
   };
 }
+function sanitizeUsername(value) {
+  if (typeof value !== "string") return "";
+  const cleaned = value.trim();
+  if (!cleaned) return "";
+  return cleaned.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 32);
+}
+function resolveOAuthUsername(raw) {
+  const emailPrefix = typeof raw.email === "string" ? raw.email.split("@")[0] : "";
+  return (
+    sanitizeUsername(raw.git_username) ||
+    sanitizeUsername(raw.preferred_username) ||
+    sanitizeUsername(raw.username) ||
+    sanitizeUsername(emailPrefix) ||
+    sanitizeUsername(raw.sub)
+  );
+}
 function normalizeUserProfile(profile) {
   const raw = profile && typeof profile === "object" ? profile : {};
   const externalId = String(raw.sub || raw.user_id || raw.id || raw.uuid || "").trim();
   const email = String(raw.email || raw.email_address || "").trim();
-  const name = String(raw.name || raw.fullName || raw.full_name || raw.display_name || raw.preferred_username || "").trim();
+  const username = resolveOAuthUsername(raw);
+  const gitUsername = sanitizeUsername(raw.git_username);
+  const preferredUsername = sanitizeUsername(raw.preferred_username);
+  const name = String(raw.name || raw.fullName || raw.full_name || raw.display_name || username || "").trim();
   const photo = String(raw.picture || raw.avatar || raw.avatar_url || raw.photo_url || "").trim();
   return {
     externalId,
     email,
     name,
+    username,
+    git_username: gitUsername || null,
+    preferred_username: preferredUsername || username || null,
     photo,
     raw
   };
@@ -203,7 +225,15 @@ app.get("/auth/verify", (req, res) => {
   }
   if (req.session.user_status === "blocked" || req.session.user_status === "inactive") return res.status(403).send(brandedPage("Access blocked", `<h1>Campus access unavailable</h1><p class="error">Your 1122 Virtual Campus account is not active. Contact an administrator.</p>`));
   const user = req.session.user_data;
-  res.set({ "X-User-ID": String(user.id || user.sub || user.user_id || ""), "X-User-Email": String(user.email || ""), "X-User-Name": String(user.name || user.full_name || ""), "X-User-Photo": String(user.picture || user.photo_url || "") });
+  const username = user.username || user.git_username || user.preferred_username || user.name || user.full_name || "";
+  res.set({
+    "X-User-ID": String(user.id || user.sub || user.user_id || ""),
+    "X-User-Email": String(user.email || ""),
+    "X-User-Name": String(username),
+    "X-User-Username": String(user.username || ""),
+    "X-User-Git-Username": String(user.git_username || ""),
+    "X-User-Photo": String(user.picture || user.photo_url || "")
+  });
   res.sendStatus(200);
 });
 app.get("/auth/login-page", (req, res) => {
@@ -338,13 +368,19 @@ app.get("/oauth/callback", async (req, res) => {
     if (!profile.email) {
       return oauthFailure(req, res, "userinfo_missing_email", "Authentication with 1122 Intranet failed: the provider did not return an email address.");
     }
+    if (!profile.username) {
+      return oauthFailure(req, res, "userinfo_missing_username", "Authentication with 1122 Intranet failed: the OAuth profile did not return a usable username.");
+    }
     const sessionUser = {
       id: profile.externalId,
       sub: profile.externalId,
       user_id: profile.externalId,
       email: profile.email,
-      name: profile.name || profile.email,
-      full_name: profile.name || profile.email,
+      name: profile.name || profile.username || profile.email,
+      full_name: profile.name || profile.username || profile.email,
+      username: profile.username,
+      preferred_username: profile.preferred_username || profile.username,
+      git_username: profile.git_username,
       picture: profile.photo,
       photo_url: profile.photo,
       external_id: profile.externalId,
@@ -405,4 +441,6 @@ if (require.main === module) app.listen(PORT, "0.0.0.0", () => console.log(`1122
 app.locals.pkceStore = pkceStore;
 app.locals.resolvedConfig = resolvedConfig;
 app.locals.oauthConfigFingerprint = oauthConfigFingerprint;
+app.locals.normalizeUserProfile = normalizeUserProfile;
+app.locals.resolveOAuthUsername = resolveOAuthUsername;
 module.exports = app;
