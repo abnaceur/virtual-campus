@@ -100,13 +100,10 @@ function sanitizeUsername(value) {
   return cleaned.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 32);
 }
 function resolveOAuthUsername(raw) {
-  const emailPrefix = typeof raw.email === "string" ? raw.email.split("@")[0] : "";
   return (
     sanitizeUsername(raw.git_username) ||
     sanitizeUsername(raw.preferred_username) ||
-    sanitizeUsername(raw.username) ||
-    sanitizeUsername(emailPrefix) ||
-    sanitizeUsername(raw.sub)
+    sanitizeUsername(raw.username)
   );
 }
 function normalizeUserProfile(profile) {
@@ -118,7 +115,6 @@ function normalizeUserProfile(profile) {
   const preferredUsername = sanitizeUsername(raw.preferred_username);
   const name = String(raw.name || raw.fullName || raw.full_name || raw.display_name || username || "").trim();
   const photo = String(raw.picture || raw.avatar || raw.avatar_url || raw.photo_url || "").trim();
-  const username = resolveOAuthUsername(raw);
   return {
     externalId,
     email,
