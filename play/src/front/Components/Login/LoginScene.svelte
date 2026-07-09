@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onMount } from "svelte";
     import type { Game } from "../../Phaser/Game/Game";
     import type { LoginScene } from "../../Phaser/Login/LoginScene";
     import { LoginSceneName } from "../../Phaser/Login/LoginScene";
@@ -19,8 +20,9 @@
 
     const loginScene = game.scene.getScene(LoginSceneName) as LoginScene;
 
-    const oauthUsername = getOAuthUsernameForLogin(ENABLE_OPENID, () => localUserStore.getOAuthUsername());
-    const isOauthUsernameLocked = isOAuthUsernameLocked(oauthUsername);
+    let oauthUsername = getOAuthUsernameForLogin(ENABLE_OPENID, () => localUserStore.getOAuthUsername());
+    let isOauthUsernameLocked = isOAuthUsernameLocked(oauthUsername);
+    $: isOauthUsernameLocked = isOAuthUsernameLocked(oauthUsername);
     let name = oauthUsername || gameManager.getPlayerName() || "";
     let startValidating = false;
     let errorName = "";
@@ -69,6 +71,60 @@
             legalString = legalStrings.join(", ");
         }
     }
+
+    function sanitizeCampusUsername(value: unknown): string {
+        if (typeof value !== "string") {
+            return "";
+        }
+        const cleaned = value.trim();
+        if (!cleaned) {
+            return "";
+        }
+        return cleaned.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, MAX_USERNAME_LENGTH);
+    }
+
+    function resolveCampusOAuthUsernameFromHeaders(headers: Headers): string {
+        return (
+            sanitizeCampusUsername(headers.get("x-user-username")) ||
+            sanitizeCampusUsername(headers.get("x-user-git-username")) ||
+            sanitizeCampusUsername(headers.get("x-user-name"))
+        );
+    }
+
+    async function hydrateOAuthGuardUsername(): Promise<void> {
+        if (oauthUsername) {
+            return;
+        }
+
+        try {
+            const response = await fetch("/auth/verify", {
+                credentials: "include",
+                redirect: "manual",
+                headers: { accept: "application/json" },
+            });
+
+            if (response.status !== 200) {
+                return;
+            }
+
+            const resolvedUsername = resolveCampusOAuthUsernameFromHeaders(response.headers);
+            if (!resolvedUsername) {
+                return;
+            }
+
+            oauthUsername = resolvedUsername;
+            name = resolvedUsername;
+            errorName = "";
+            localUserStore.setOAuthUsername(resolvedUsername);
+            gameManager.setPlayerName(resolvedUsername);
+        } catch (error) {
+            console.info("1122 OAuth guard profile is not available for the login scene", error);
+        }
+    }
+
+    onMount(() => {
+        void hydrateOAuthGuardUsername();
+    });
 
     async function submit() {
         startValidating = true;
@@ -136,7 +192,7 @@
             />
             {#if isOauthUsernameLocked}
                 <p class="text-xs text-white/70 pt-2 mb-0">
-                    Your Virtual Campus name is managed by your 1122 Git username.
+                    Your Virtual Campus name is managed by your 1122 profile.
                 </p>
             {/if}
             {#if (name.trim() === "" && startValidating) || errorName !== ""}
