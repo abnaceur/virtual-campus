@@ -4,9 +4,29 @@ import pLimit from "p-limit";
 import type { ICreateRoomOpts } from "matrix-js-sdk";
 import { EventType, Visibility } from "matrix-js-sdk";
 import { slugify } from "@workadventure/shared-utils/src/Jitsi/slugify";
-import { MATRIX_ADMIN_PASSWORD, MATRIX_ADMIN_USER, MATRIX_API_URI, MATRIX_DOMAIN } from "../enums/EnvironmentVariable";
+import {
+    ENABLE_CHAT,
+    MATRIX_ADMIN_PASSWORD,
+    MATRIX_ADMIN_USER,
+    MATRIX_API_URI,
+    MATRIX_DOMAIN,
+} from "../enums/EnvironmentVariable";
 import type { RedisClient } from "./RedisClient";
 import { getRedisClient } from "./RedisClient";
+
+const normalizeMatrixApiUri = (uri: string | undefined): string | undefined => {
+    const trimmedUri = uri?.trim();
+    if (!trimmedUri) {
+        return undefined;
+    }
+
+    return trimmedUri.endsWith("/") ? trimmedUri : `${trimmedUri}/`;
+};
+
+const MATRIX_BASE_API_URI = normalizeMatrixApiUri(MATRIX_API_URI);
+const MATRIX_CONFIGURED = Boolean(
+    ENABLE_CHAT && MATRIX_BASE_API_URI && MATRIX_ADMIN_USER && MATRIX_ADMIN_PASSWORD && MATRIX_DOMAIN
+);
 
 const ADMIN_CHAT_ID = `@${MATRIX_ADMIN_USER}:${MATRIX_DOMAIN}`;
 const ACCESS_TOKEN_REDIS_KEY = `matrix-admin-access-token:${MATRIX_DOMAIN}:${MATRIX_ADMIN_USER}`;
@@ -32,6 +52,17 @@ class MatrixProvider {
     private roomAreaFolderID: string | undefined;
 
     constructor() {
+        if (!MATRIX_CONFIGURED) {
+            if (ENABLE_CHAT) {
+                console.warn(
+                    "Matrix chat is enabled but Matrix is not fully configured. " +
+                        "Skipping Matrix startup tasks. Required variables: " +
+                        "MATRIX_API_URI, MATRIX_DOMAIN, MATRIX_ADMIN_USER, MATRIX_ADMIN_PASSWORD."
+                );
+            }
+            return;
+        }
+
         this.overrideRateLimitForAdminAccount().catch((error) => {
             console.error("Failed to override admin account ratelimit:", error);
         });
@@ -45,10 +76,21 @@ class MatrixProvider {
             });
     }
 
+    private getMatrixApiUri(): string {
+        if (!MATRIX_CONFIGURED || !MATRIX_BASE_API_URI) {
+            throw new Error(
+                "Matrix chat is not configured. Set ENABLE_CHAT=false or provide MATRIX_API_URI, " +
+                    "MATRIX_DOMAIN, MATRIX_ADMIN_USER and MATRIX_ADMIN_PASSWORD."
+            );
+        }
+
+        return MATRIX_BASE_API_URI;
+    }
+
     private async getAxios(): Promise<AxiosInstance> {
         const accessToken = await this.getAccessToken();
         const axiosInstance = axios.create({
-            baseURL: MATRIX_API_URI,
+            baseURL: this.getMatrixApiUri(),
             headers: {
                 Authorization: `Bearer ${accessToken}`,
             },
@@ -81,6 +123,9 @@ class MatrixProvider {
     }
 
     getMatrixIdFromEmail(email: string): string {
+        if (!MATRIX_DOMAIN) {
+            throw new Error("MATRIX_DOMAIN is required to build Matrix user IDs.");
+        }
         return "@" + this.getBareMatrixIdFromEmail(email) + ":" + MATRIX_DOMAIN;
     }
 
@@ -192,7 +237,7 @@ class MatrixProvider {
     }
 
     private async loginToMatrix(): Promise<string> {
-        const response = await axios.post(`${MATRIX_API_URI}_matrix/client/r0/login`, {
+        const response = await axios.post(`${this.getMatrixApiUri()}_matrix/client/r0/login`, {
             type: "m.login.password",
             user: MATRIX_ADMIN_USER,
             password: MATRIX_ADMIN_PASSWORD,
