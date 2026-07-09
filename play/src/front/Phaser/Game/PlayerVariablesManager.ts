@@ -5,6 +5,7 @@ import { iframeListener } from "../../Api/IframeListener";
 import type { SetPlayerVariableEvent } from "../../Api/Events/SetPlayerVariableEvent";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import { gameSceneStore } from "../../Stores/GameSceneStore";
+import "../../1122/StaffBadgeRendererPatch";
 import {
     DEFAULT_STAFF_VISUAL_TAG,
     STAFF_BADGE_PLAYER_VARIABLE,
