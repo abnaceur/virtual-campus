@@ -26,6 +26,7 @@ import { userIsConnected } from "../../Stores/MenuStore";
 import RequiresLoginForChatModal from "../../Chat/Components/RequiresLoginForChatModal.svelte";
 import { analyticsClient } from "../../Administration/AnalyticsClient";
 import { IconCamera, IconUserPlus } from "@wa-icons";
+import { DEFAULT_STAFF_VISUAL_TAG, toStaffBadgeOptions } from "../../../1122/StaffBadge";
 
 export enum RemotePlayerEvent {
     Clicked = "Clicked",
@@ -75,7 +76,7 @@ export class RemotePlayer extends Character implements ActivatableInterface {
         if (sayMessage) {
             this.say(sayMessage.message, sayMessage.type);
         }
-        this.setStaffBadge(tags.includes("staff"));
+        this.setStaffBadge(tags.includes("staff"), toStaffBadgeOptions(DEFAULT_STAFF_VISUAL_TAG));
 
         this.bindEventHandlers();
         this.pathFollowingUpdateCallback = this.followPath.bind(this);
