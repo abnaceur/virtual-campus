@@ -83,18 +83,11 @@
         return cleaned.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, MAX_USERNAME_LENGTH);
     }
 
-    function resolveCampusOAuthUsername(profile: unknown): string {
-        if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
-            return "";
-        }
-        const raw = profile as Record<string, unknown>;
+    function resolveCampusOAuthUsernameFromHeaders(headers: Headers): string {
         return (
-            sanitizeCampusUsername(raw.username) ||
-            sanitizeCampusUsername(raw.git_username) ||
-            sanitizeCampusUsername(raw.preferred_username) ||
-            sanitizeCampusUsername(raw.full_name) ||
-            sanitizeCampusUsername(raw.fullName) ||
-            sanitizeCampusUsername(raw.name)
+            sanitizeCampusUsername(headers.get("x-user-username")) ||
+            sanitizeCampusUsername(headers.get("x-user-git-username")) ||
+            sanitizeCampusUsername(headers.get("x-user-name"))
         );
     }
 
@@ -104,16 +97,21 @@
         }
 
         try {
-            const response = await fetch("/api/current-user", {
+            const response = await fetch("/auth/verify", {
                 credentials: "include",
+                redirect: "manual",
                 headers: { accept: "application/json" },
             });
 
-            if (!response.ok) {
+            if (response.status !== 200) {
                 return;
             }
 
-            const resolvedUsername = resolveCampusOAuthUsername(await response.json());
+            if (oauthUsername) {
+                return;
+            }
+
+            const resolvedUsername = resolveCampusOAuthUsernameFromHeaders(response.headers);
             if (!resolvedUsername) {
                 return;
             }
@@ -129,7 +127,9 @@
     }
 
     onMount(() => {
-        void hydrateOAuthGuardUsername();
+        hydrateOAuthGuardUsername().catch((error: unknown) => {
+            console.info("1122 OAuth guard profile is not available for the login scene", error);
+        });
     });
 
     async function submit() {
@@ -197,9 +197,7 @@
                 class:border-danger={(name.trim() === "" && startValidating) || errorName !== ""}
             />
             {#if isOauthUsernameLocked}
-                <p class="text-xs text-white/70 pt-2 mb-0">
-                    Your Virtual Campus name is managed by your 1122 profile.
-                </p>
+                <p class="text-xs text-white/70 pt-2 mb-0">Your Virtual Campus name is managed by your 1122 profile.</p>
             {/if}
             {#if (name.trim() === "" && startValidating) || errorName !== ""}
                 <p class="err text-xs text-danger italic pt-2 mb-0">

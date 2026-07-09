@@ -87,7 +87,7 @@ export class FrontController extends BaseHttpController {
         return `${protocol}://${req.get("host")}${req.originalUrl}`;
     }
 
-    private redirectToStartRoom(req: Request, res: Response): void {
+    private async redirectToStartRoom(req: Request, res: Response): Promise<void> {
         debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
 
         if (!START_ROOM_URL || START_ROOM_URL === "/") {
