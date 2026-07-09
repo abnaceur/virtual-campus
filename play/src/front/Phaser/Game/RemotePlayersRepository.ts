@@ -6,7 +6,11 @@ import type { AddPlayerEvent } from "../../Api/Events/AddPlayerEvent";
 import { iframeListener } from "../../Api/IframeListener";
 import { RoomConnection } from "../../Connection/RoomConnection";
 import { debugAddPlayer, debugRemovePlayer } from "../../Utils/Debuggers";
-import { STAFF_BADGE_PLAYER_VARIABLE } from "../../../1122/StaffBadge";
+import {
+    STAFF_BADGE_PLAYER_VARIABLE,
+    VISUAL_TAG_PLAYER_VARIABLE,
+    normalizeVisualTagPayload,
+} from "../../../1122/StaffBadge";
 
 export interface RemotePlayerData extends MessageUserJoined {
     showVoiceIndicator: boolean;
@@ -157,6 +161,10 @@ export class RemotePlayersRepository {
         if (details.setVariable !== undefined) {
             const value = RoomConnection.unserializeVariable(details.setVariable.value);
             player.variables.set(details.setVariable.name, value);
+            if (details.setVariable.name === VISUAL_TAG_PLAYER_VARIABLE) {
+                player.variables.set(STAFF_BADGE_PLAYER_VARIABLE, Boolean(normalizeVisualTagPayload(value)));
+                updateStruct.updated.staffBadge = true;
+            }
             if (details.setVariable.name === STAFF_BADGE_PLAYER_VARIABLE) {
                 updateStruct.updated.staffBadge = true;
             }
