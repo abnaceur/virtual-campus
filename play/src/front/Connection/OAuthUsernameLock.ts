@@ -2,7 +2,11 @@ export function getOAuthUsernameForLogin(
     enableOpenID: boolean,
     getOAuthUsername: () => string | undefined
 ): string | undefined {
-    return enableOpenID ? getOAuthUsername() : undefined;
+    const oauthUsername = getOAuthUsername();
+    if (oauthUsername) {
+        return oauthUsername;
+    }
+    return enableOpenID ? oauthUsername : undefined;
 }
 
 export function isOAuthUsernameLocked(oauthUsername: string | undefined): boolean {
