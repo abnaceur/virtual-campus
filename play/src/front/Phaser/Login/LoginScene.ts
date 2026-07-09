@@ -7,6 +7,7 @@ import { isUserNameTooLong, isUserNameValid } from "../../Connection/LocalUserUt
 import { NameNotValidError, NameTooLongError } from "../../Exception/NameError";
 import { hasCapability } from "../../Connection/Capabilities";
 import { ENABLE_OPENID } from "../../Enum/EnvironmentVariable";
+import { getOAuthUsernameForLogin, resolveLoginSceneSubmittedName } from "../../Connection/OAuthUsernameLock";
 import { ResizableScene } from "./ResizableScene";
 
 export const LoginSceneName = "LoginScene";
@@ -45,10 +46,8 @@ export class LoginScene extends ResizableScene {
     }
 
     public async login(name: string): Promise<void> {
-        const oauthUsername = ENABLE_OPENID ? localUserStore.getOAuthUsername() : undefined;
-        if (oauthUsername) {
-            name = oauthUsername;
-        }
+        const oauthUsername = getOAuthUsernameForLogin(ENABLE_OPENID, () => localUserStore.getOAuthUsername());
+        name = resolveLoginSceneSubmittedName(name, oauthUsername);
 
         if (isUserNameTooLong(name)) {
             throw new NameTooLongError();

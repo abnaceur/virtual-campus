@@ -93,16 +93,35 @@ function parseTokenResponse(data) {
     raw: data
   };
 }
+function sanitizeUsername(value) {
+  if (typeof value !== "string") return "";
+  return value.trim().replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 32);
+}
+function resolveOAuthUsername(raw) {
+  const emailPrefix = typeof raw.email === "string" ? raw.email.split("@")[0] : "";
+  return (
+    sanitizeUsername(raw.git_username) ||
+    sanitizeUsername(raw.preferred_username) ||
+    sanitizeUsername(raw.username) ||
+    sanitizeUsername(raw.name) ||
+    sanitizeUsername(emailPrefix) ||
+    sanitizeUsername(raw.sub)
+  );
+}
 function normalizeUserProfile(profile) {
   const raw = profile && typeof profile === "object" ? profile : {};
   const externalId = String(raw.sub || raw.user_id || raw.id || raw.uuid || "").trim();
   const email = String(raw.email || raw.email_address || "").trim();
   const name = String(raw.name || raw.fullName || raw.full_name || raw.display_name || raw.preferred_username || "").trim();
   const photo = String(raw.picture || raw.avatar || raw.avatar_url || raw.photo_url || "").trim();
+  const username = resolveOAuthUsername(raw);
   return {
     externalId,
     email,
     name,
+    username,
+    git_username: sanitizeUsername(raw.git_username) || null,
+    preferred_username: sanitizeUsername(raw.preferred_username) || null,
     photo,
     raw
   };
@@ -203,7 +222,14 @@ app.get("/auth/verify", (req, res) => {
   }
   if (req.session.user_status === "blocked" || req.session.user_status === "inactive") return res.status(403).send(brandedPage("Access blocked", `<h1>Campus access unavailable</h1><p class="error">Your 1122 Virtual Campus account is not active. Contact an administrator.</p>`));
   const user = req.session.user_data;
-  res.set({ "X-User-ID": String(user.id || user.sub || user.user_id || ""), "X-User-Email": String(user.email || ""), "X-User-Name": String(user.name || user.full_name || ""), "X-User-Photo": String(user.picture || user.photo_url || "") });
+  res.set({
+    "X-User-ID": String(user.id || user.sub || user.user_id || ""),
+    "X-User-Email": String(user.email || ""),
+    "X-User-Name": String(user.username || user.git_username || user.preferred_username || user.name || ""),
+    "X-User-Username": String(user.username || ""),
+    "X-User-Git-Username": String(user.git_username || ""),
+    "X-User-Photo": String(user.picture || user.photo_url || "")
+  });
   res.sendStatus(200);
 });
 app.get("/auth/login-page", (req, res) => {
@@ -332,6 +358,14 @@ app.get("/oauth/callback", async (req, res) => {
       });
     }
     const profile = normalizeUserProfile(userResponse.data);
+    if (!profile.username) {
+      return oauthFailure(
+        req,
+        res,
+        "userinfo_missing_username",
+        "Authentication with 1122 Intranet failed: the OAuth profile did not return a usable username."
+      );
+    }
     if (!profile.externalId) {
       return oauthFailure(req, res, "userinfo_missing_subject", "Authentication with 1122 Intranet failed: the provider did not return a user identifier.");
     }
@@ -343,8 +377,11 @@ app.get("/oauth/callback", async (req, res) => {
       sub: profile.externalId,
       user_id: profile.externalId,
       email: profile.email,
-      name: profile.name || profile.email,
-      full_name: profile.name || profile.email,
+      name: profile.name || profile.username || profile.email,
+      full_name: profile.name || profile.username || profile.email,
+      username: profile.username,
+      preferred_username: profile.preferred_username || profile.username,
+      git_username: profile.git_username,
       picture: profile.photo,
       photo_url: profile.photo,
       external_id: profile.externalId,

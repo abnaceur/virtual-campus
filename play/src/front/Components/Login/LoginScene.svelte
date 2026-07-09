@@ -9,13 +9,18 @@
     import { LL, locale } from "../../../i18n/i18n-svelte";
     import { NameNotValidError, NameTooLongError } from "../../Exception/NameError";
     import { localUserStore } from "../../Connection/LocalUserStore";
+    import {
+        getOAuthUsernameForLogin,
+        isOAuthUsernameLocked,
+        resolveLoginSceneSubmittedName,
+    } from "../../Connection/OAuthUsernameLock";
 
     export let game: Game;
 
     const loginScene = game.scene.getScene(LoginSceneName) as LoginScene;
 
-    const oauthUsername = ENABLE_OPENID ? localUserStore.getOAuthUsername() : undefined;
-    const isOauthUsernameLocked = Boolean(oauthUsername);
+    const oauthUsername = getOAuthUsernameForLogin(ENABLE_OPENID, () => localUserStore.getOAuthUsername());
+    const isOauthUsernameLocked = isOAuthUsernameLocked(oauthUsername);
     let name = oauthUsername || gameManager.getPlayerName() || "";
     let startValidating = false;
     let errorName = "";
@@ -68,7 +73,7 @@
     async function submit() {
         startValidating = true;
 
-        const finalName = isOauthUsernameLocked ? oauthUsername ?? "" : name.trim();
+        const finalName = resolveLoginSceneSubmittedName(name, oauthUsername);
         if (finalName !== "") {
             try {
                 await loginScene.login(finalName);
