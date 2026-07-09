@@ -42,6 +42,7 @@ export type CampusKnownUser = {
     lastIpHash?: string;
     lastUserAgentHash?: string;
     source: string;
+    tags?: string[];
 };
 
 export type CampusUserTag = {
@@ -94,9 +95,28 @@ export type CampusDashboardSummary = {
     sessionsToday: number;
     averageSessionMinutes: number;
     totalAttendanceHours: number;
+    usersWithTags: number;
     topRooms: Array<{ roomId: string; world: string; sessions: number; durationSeconds: number }>;
     topInteractions: Array<{ eventType: string; count: number }>;
     staffOnline: number;
+};
+
+export type CampusTagDefinition = {
+    slug: string;
+    label: string;
+    description?: string;
+    category: string;
+    color: string;
+    textColor: string;
+    visualBadgeEnabled: boolean;
+    system: boolean;
+    active: boolean;
+    sortOrder: number;
+    usageCount: number;
+    assignedUsersCount: number;
+    onlineUsersCount: number;
+    createdAt?: Date;
+    updatedAt?: Date;
 };
 
 export type CampusAdminAuditLog = {

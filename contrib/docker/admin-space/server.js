@@ -153,8 +153,40 @@ function fmtJson(value) {
     return String(value);
   }
 }
-function tagPills(tags = []) {
-  return tags.length ? tags.map((tag) => `<span class="tag-pill${tag === "staff" ? " staff" : ""}">${h(tag)}</span>`).join("") : `<span class="muted">—</span>`;
+function campusApiMessage(error) {
+  const code = String(error?.message || "");
+  const messages = {
+    TAG_NOT_FOUND: "This tag does not exist.",
+    TAG_INACTIVE: "This tag is inactive and cannot be assigned.",
+    TAG_ALREADY_ASSIGNED: "This user already has that tag.",
+    TAG_NOT_ASSIGNED: "This user does not currently have that tag.",
+    SYSTEM_TAG_CANNOT_BE_DELETED: "System tags cannot be deleted.",
+    INVALID_TAG_SLUG: "Only lowercase letters, numbers, and hyphens are allowed in tag slugs.",
+    INVALID_COLOR: "Colors must use the #RRGGBB hex format.",
+    TAG_ALREADY_EXISTS: "A tag with this slug already exists.",
+    TAG_LABEL_REQUIRED: "Tag label is required.",
+    TAG_CATEGORY_REQUIRED: "Tag category is required."
+  };
+  return messages[code] || error?.message || "Campus admin API request failed.";
+}
+function normalizeTagDefinitions(items = []) {
+  return Object.fromEntries(items.map((tag) => [tag.slug, tag]));
+}
+function tagPills(tags = [], definitions = {}) {
+  return tags.length ? tags.map((tag) => {
+    const definition = definitions[tag];
+    const style = definition ? ` style="background:${h(definition.color)};color:${h(definition.textColor)}"` : "";
+    return `<span class="tag-pill${tag === "staff" ? " staff" : ""}"${style}>${h((definition?.label || tag).toUpperCase())}</span>`;
+  }).join("") : `<span class="muted">—</span>`;
+}
+function tagSelectOptions(items = [], selectedValue = "") {
+  return items
+    .filter((tag) => tag.active)
+    .map((tag) => `<option value="${h(tag.slug)}"${selected(tag.slug, selectedValue)}>${h(tag.label)}${tag.visualBadgeEnabled ? " · visual" : ""}</option>`)
+    .join("");
+}
+function tagPreview(tag) {
+  return `<span class="tag-preview" style="background:${h(tag.color || "#EEF1F5")};color:${h(tag.textColor || "#172033")}">${h((tag.label || tag.slug || "").toUpperCase())}</span>`;
 }
 const analyticsSettings = [
   { key: "VC_ANALYTICS_ENABLED", label: "Analytics enabled", type: "boolean", description: "Turns 1122 attendance and interaction capture on or off." },
@@ -193,7 +225,7 @@ function page(req, title, content) {
   const flash = takeFlash(req);
   const navigation = admin ? `<aside class="sidebar">
     <a href="/" class="brand"><img src="/public/1122-logo.png" alt="1122"><span>1122 Virtual Campus<small>Admin Space</small></span></a>
-    <nav>${navLink(req, "/", "Dashboard", "◫")}${navLink(req, "/admin/dashboard", "Insights", "▣")}${navLink(req, "/admin/live", "Live campus", "●")}${navLink(req, "/admin/users", "Users", "◎")}${navLink(req, "/admin/attendance", "Attendance", "◷")}${navLink(req, "/admin/interactions", "Interactions", "⇄")}${navLink(req, "/admin/reports", "Reports", "▤")}${navLink(req, "/admin/audit", "Audit", "≡")}${navLink(req, "/campus-users", "Campus users", "◎")}${navLink(req, "/admin-users", "Admin users", "♙")}${navLink(req, "/maps", "Maps", "◇")}${navLink(req, "/oauth", "Intranet OAuth", "↗")}${navLink(req, "/admin/settings", "Analytics settings", "⚙")}${navLink(req, "/audit-logs", "Local audit", "⋯")}</nav>
+    <nav>${navLink(req, "/", "Dashboard", "◫")}${navLink(req, "/admin/dashboard", "Insights", "▣")}${navLink(req, "/admin/live", "Live campus", "●")}${navLink(req, "/admin/users", "Users", "◎")}${navLink(req, "/admin/tags", "Tags", "#")}${navLink(req, "/admin/attendance", "Attendance", "◷")}${navLink(req, "/admin/interactions", "Interactions", "⇄")}${navLink(req, "/admin/reports", "Reports", "▤")}${navLink(req, "/admin/audit", "Audit", "≡")}${navLink(req, "/campus-users", "Campus users", "◎")}${navLink(req, "/admin-users", "Admin users", "♙")}${navLink(req, "/maps", "Maps", "◇")}${navLink(req, "/oauth", "Intranet OAuth", "↗")}${navLink(req, "/admin/settings", "Analytics settings", "⚙")}${navLink(req, "/audit-logs", "Local audit", "⋯")}</nav>
     <div class="sidebar-user"><strong>${h(admin.full_name)}</strong><small>${h(admin.role)}</small><form method="post" action="/logout">${csrf(req)}<button class="link-button">Log out</button></form></div>
   </aside>` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)} · 1122 Virtual Campus Admin</title><meta name="description" content="1122 Virtual Campus Admin"><link rel="icon" href="/public/favicon.png"><link rel="stylesheet" href="/public/admin.css"></head><body class="${admin ? "admin-shell" : "login-shell"}">${navigation}<main class="${admin ? "main" : "login-main"}">${admin ? `<header class="topbar"><div><p class="eyebrow">1122 ADMIN SPACE</p><h1>${h(title)}</h1></div><a class="visit" href="${h(process.env.CAMPUS_URL || "https://play.1122.localhost")}" target="_blank" rel="noreferrer">Open campus ↗</a></header>` : ""}${flash ? `<div class="flash ${h(flash.type)}">${h(flash.message)}</div>` : ""}${content}</main></body></html>`;
@@ -334,12 +366,17 @@ app.get("/admin/users", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req
     const tag = String(req.query.tag || "").trim();
     const onlineOnly = req.query.onlineOnly === "true" ? "true" : "";
     const staffOnly = req.query.staffOnly === "true" ? "true" : "";
-    const data = await campusApi(`/users${queryString({ search, tag, onlineOnly, staffOnly })}`);
+    const [data, tagData] = await Promise.all([
+      campusApi(`/users${queryString({ search, tag, onlineOnly, staffOnly })}`),
+      campusApi("/tags")
+    ]);
     const items = data?.items || [];
+    const tagItems = tagData?.items || [];
+    const tagDefinitions = normalizeTagDefinitions(tagItems);
     res.send(page(req, "Campus users", `<section class="card">
       <form class="filters">
         <input name="search" value="${h(search)}" placeholder="Search name, email, uuid">
-        <input name="tag" value="${h(tag)}" placeholder="Tag">
+        <select name="tag"><option value="">All tags</option>${tagSelectOptions(tagItems, tag)}</select>
         <label class="check"><input type="checkbox" name="onlineOnly" value="true"${onlineOnly ? " checked" : ""}> Online only</label>
         <label class="check"><input type="checkbox" name="staffOnly" value="true"${staffOnly ? " checked" : ""}> Staff only</label>
         <button>Filter</button>
@@ -347,7 +384,7 @@ app.get("/admin/users", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req
       <div class="table-wrap"><table><thead><tr><th>User</th><th>Tags</th><th>Last room</th><th>Seen</th><th>Action</th></tr></thead><tbody>
       ${items.map((user) => `<tr>
         <td><strong>${h(user.displayName)}</strong><small>${h(user.email || user.userUuid)}</small></td>
-        <td>${tagPills(user.tags || [])}<form method="post" action="/admin/users/${encodeURIComponent(user.userUuid)}/tags" class="inline">${csrf(req)}<input type="text" name="tag" placeholder="staff"><button>Add</button></form></td>
+        <td>${tagPills(user.tags || [], tagDefinitions)}<form method="post" action="/admin/users/${encodeURIComponent(user.userUuid)}/tags" class="inline inline-tag-form">${csrf(req)}<select name="tag" required><option value="">Assign tag</option>${tagSelectOptions(tagItems)}</select><button>Add</button></form></td>
         <td><strong>${h(user.lastRoomId || "—")}</strong><small>${h(user.lastWorld || "—")}</small></td>
         <td>${fmtDate(user.lastSeenAt)}</td>
         <td><a href="/admin/users/${encodeURIComponent(user.userUuid)}">View profile</a></td>
@@ -361,21 +398,36 @@ app.get("/admin/users", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req
 
 app.get("/admin/users/:userUuid", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
   try {
-    const data = await campusApi(`/users/${encodeURIComponent(req.params.userUuid)}`);
+    const [data, userTagsData, tagData] = await Promise.all([
+      campusApi(`/users/${encodeURIComponent(req.params.userUuid)}`),
+      campusApi(`/users/${encodeURIComponent(req.params.userUuid)}/tags`),
+      campusApi("/tags")
+    ]);
     const user = data.user;
     const sessions = data.recentSessions || [];
     const interactions = data.recentInteractions || [];
-    const tags = data.tags || [];
+    const tags = userTagsData?.adminTags || data.tags || [];
+    const effectiveTags = userTagsData?.effectiveTags || tags;
+    const tagItems = tagData?.items || [];
+    const tagDefinitions = normalizeTagDefinitions(tagItems);
     res.send(page(req, `User · ${user.displayName}`, `<section class="grid two">
       <article class="card">
         <h2>${h(user.displayName)}</h2>
         <div class="status-row"><span>UUID</span><code>${h(user.userUuid)}</code></div>
         <div class="status-row"><span>Email</span><span>${h(user.email || "—")}</span></div>
-        <div class="status-row"><span>Tags</span><span>${tagPills(tags)}</span></div>
+        <div class="status-row"><span>Assigned tags</span><span>${tagPills(tags, tagDefinitions)}</span></div>
+        <div class="status-row"><span>Effective tags</span><span>${tagPills(effectiveTags, tagDefinitions)}</span></div>
         <div class="status-row"><span>Last room</span><span>${h(user.lastRoomId || "—")} · ${h(user.lastWorld || "—")}</span></div>
         <div class="status-row"><span>Last seen</span><span>${fmtDate(user.lastSeenAt)}</span></div>
-        <form method="post" action="/admin/users/${encodeURIComponent(user.userUuid)}/tags" class="inline" style="margin-top:16px">${csrf(req)}<input type="text" name="tag" placeholder="staff"><button>Add tag</button></form>
-        ${tags.map((tag) => `<form method="post" action="/admin/users/${encodeURIComponent(user.userUuid)}/tags/${encodeURIComponent(tag)}/delete" class="inline" style="margin-top:8px">${csrf(req)}<button>Remove ${h(tag)}</button></form>`).join("")}
+        <div class="section-heading" style="margin-top:16px"><div><h2 style="margin:0">Assigned Tags</h2><p class="muted">Visual tags update the live map immediately.</p></div></div>
+        <form method="post" action="/admin/users/${encodeURIComponent(user.userUuid)}/tags" class="inline inline-tag-form">${csrf(req)}<select name="tag" required><option value="">Assign tag</option>${tagSelectOptions(tagItems)}</select><button>Add tag</button></form>
+        ${tags.map((tag) => {
+          const definition = tagDefinitions[tag] || { label: tag, visualBadgeEnabled: false };
+          const message = definition.visualBadgeEnabled
+            ? `Remove ${definition.label} from this user? If the user is online, the live badge will be removed immediately.`
+            : `Remove ${definition.label} from this user?`;
+          return `<form method="post" action="/admin/users/${encodeURIComponent(user.userUuid)}/tags/${encodeURIComponent(tag)}/delete" class="inline" style="margin-top:8px" onsubmit="return confirm('${h(message)}')">${csrf(req)}<button>Remove ${h(definition.label)}</button></form>`;
+        }).join("")}
       </article>
       <article class="card">
         <h2>Recent sessions</h2>
@@ -388,6 +440,160 @@ app.get("/admin/users/:userUuid", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), 
   }
 });
 
+app.get("/admin/tags", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  try {
+    const editingSlug = String(req.query.slug || "");
+    const search = String(req.query.search || "").trim().toLowerCase();
+    const category = String(req.query.category || "").trim();
+    const status = String(req.query.status || "").trim();
+    const data = await campusApi("/tags");
+    const items = data?.items || [];
+    const filteredItems = items.filter((tag) => {
+      if (search && !`${tag.slug} ${tag.label} ${tag.category} ${tag.description || ""}`.toLowerCase().includes(search)) return false;
+      if (category && tag.category !== category) return false;
+      if (status === "active" && tag.active === false) return false;
+      if (status === "inactive" && tag.active !== false) return false;
+      if (status === "visual" && !tag.visualBadgeEnabled) return false;
+      return true;
+    });
+    const editing = items.find((tag) => tag.slug === editingSlug) || null;
+    const totalAssignedUsers = items.reduce((sum, tag) => sum + Number(tag.assignedUsersCount || tag.usageCount || 0), 0);
+    const visualTags = items.filter((tag) => tag.visualBadgeEnabled).length;
+    const inactiveTags = items.filter((tag) => tag.active === false).length;
+    const categories = Array.from(new Set(items.map((tag) => tag.category))).sort();
+    res.send(page(req, "Tags Management", `<section class="stats">
+      <article><small>Total Tags</small><strong>${fmtNumber(items.length)}</strong><span>Predefined and custom</span></article>
+      <article><small>Visual Tags</small><strong>${fmtNumber(visualTags)}</strong><span>Displayed on map avatars</span></article>
+      <article><small>Assigned Users</small><strong>${fmtNumber(totalAssignedUsers)}</strong><span>Users with at least one tag</span></article>
+      <article><small>Inactive Tags</small><strong>${fmtNumber(inactiveTags)}</strong><span>Hidden from assignment</span></article>
+    </section>
+    <section class="grid two">
+      <section class="card">
+        <div class="section-heading"><div><h2>Tag Library</h2><p class="muted">Manage predefined and custom tags.</p></div></div>
+        <form class="filters">
+          <input name="search" value="${h(search)}" placeholder="Search tag, category, description...">
+          <select name="category"><option value="">All categories</option>${categories.map((item) => `<option value="${h(item)}"${selected(category, item)}>${h(item)}</option>`).join("")}</select>
+          <select name="status">
+            <option value="">All statuses</option>
+            <option value="active"${selected(status, "active")}>Active</option>
+            <option value="inactive"${selected(status, "inactive")}>Inactive</option>
+            <option value="visual"${selected(status, "visual")}>Visual badge</option>
+          </select>
+          <button>Filter</button>
+        </form>
+        <div class="tag-list">
+          ${filteredItems.map((tag) => `<article class="tag-card">
+            <div class="tag-main">
+              ${tagPreview(tag)}
+              <div>
+                <strong>${h(tag.label)}</strong>
+                <small>${h(tag.slug)} · ${h(tag.category)} · ${tag.system ? "system" : "custom"}</small>
+                <p>${h(tag.description || "No description")}</p>
+              </div>
+            </div>
+            <div class="tag-meta">
+              <span class="badge ${tag.active ? "active" : "inactive"}">${tag.active ? "Active" : "Inactive"}</span>
+              ${tag.visualBadgeEnabled ? `<span class="badge visual">Visual badge</span>` : ""}
+              <span class="usage">${fmtNumber(tag.assignedUsersCount || tag.usageCount || 0)} users</span>
+            </div>
+            <div class="tag-actions">
+              <a class="button" href="/admin/tags?slug=${encodeURIComponent(tag.slug)}">Edit</a>
+              <a class="button" href="/admin/users${queryString({ tag: tag.slug })}">View users</a>
+            </div>
+          </article>`).join("") || `<p class="muted">No tags match the current filters.</p>`}
+        </div>
+      </section>
+      <aside class="card">
+        <h2>${editing ? `Edit ${h(editing.label)}` : "Create Tag"}</h2>
+        <form method="post" action="${editing ? `/admin/tags/${encodeURIComponent(editing.slug)}` : "/admin/tags"}" class="form-grid">
+          ${csrf(req)}
+          ${editing ? `<input type="hidden" name="_method" value="PATCH">` : ""}
+          <label class="span-2">Slug<input name="slug" value="${h(editing?.slug || "")}" ${editing?.system ? "readonly" : ""} required></label>
+          <label class="span-2">Label<input name="label" value="${h(editing?.label || "")}" required></label>
+          <label class="span-2">Description<textarea name="description">${h(editing?.description || "")}</textarea></label>
+          <label>Category<input name="category" value="${h(editing?.category || "")}" required></label>
+          <label>Sort order<input name="sortOrder" value="${h(editing?.sortOrder || 0)}" inputmode="numeric"></label>
+          <label>Color<input name="color" value="${h(editing?.color || "#1B6EF3")}" required></label>
+          <label>Text color<input name="textColor" value="${h(editing?.textColor || "#FFFFFF")}" required></label>
+          <label class="check span-2"><input type="checkbox" name="visualBadgeEnabled" value="true"${editing?.visualBadgeEnabled ? " checked" : ""}> Visual badge enabled</label>
+          <label class="check span-2"><input type="checkbox" name="active" value="true"${editing ? (editing.active ? " checked" : "") : " checked"}> Active</label>
+          <div class="span-2 actions-row">
+            <button class="primary">${editing ? "Save Tag" : "Create Tag"}</button>
+          </div>
+        </form>
+        ${editing && !editing.system ? `<form method="post" action="/admin/tags/${encodeURIComponent(editing.slug)}/delete" class="inline" style="margin-top:12px">${csrf(req)}<button>Deactivate</button></form>` : ""}
+        <h2 style="margin-top:24px">Live Badge Preview</h2>
+        <div class="player-preview"><div class="avatar-circle">A</div>${tagPreview(editing || { label: "STAFF", color: "#1B6EF3", textColor: "#FFFFFF" })}</div>
+        <p class="muted">Tags marked as visual badges can appear above the player avatar in the live map. Staff is enabled by default.</p>
+      </aside>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Tags Management", adminApiError(error)));
+  }
+});
+
+app.post("/admin/tags", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), verifyCsrf, async (req, res) => {
+  try {
+    await campusApi("/tags", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-admin-user": String(req.admin.id) },
+      body: JSON.stringify({
+        slug: String(req.body.slug || "").trim().toLowerCase(),
+        label: String(req.body.label || "").trim(),
+        description: String(req.body.description || "").trim(),
+        category: String(req.body.category || "").trim(),
+        color: String(req.body.color || "").trim(),
+        textColor: String(req.body.textColor || "").trim(),
+        visualBadgeEnabled: req.body.visualBadgeEnabled === "true",
+        active: req.body.active === "true",
+        system: false,
+        sortOrder: Number(req.body.sortOrder || 0)
+      })
+    });
+    flash(req, "success", "Tag created.");
+    res.redirect("/admin/tags");
+  } catch (error) {
+    flash(req, "error", campusApiMessage(error));
+    res.redirect("/admin/tags");
+  }
+});
+
+app.post("/admin/tags/:slug", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), verifyCsrf, async (req, res) => {
+  try {
+    await campusApi(`/tags/${encodeURIComponent(req.params.slug)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "x-admin-user": String(req.admin.id) },
+      body: JSON.stringify({
+        label: String(req.body.label || "").trim(),
+        description: String(req.body.description || "").trim(),
+        category: String(req.body.category || "").trim(),
+        color: String(req.body.color || "").trim(),
+        textColor: String(req.body.textColor || "").trim(),
+        visualBadgeEnabled: req.body.visualBadgeEnabled === "true",
+        active: req.body.active === "true",
+        sortOrder: Number(req.body.sortOrder || 0)
+      })
+    });
+    flash(req, "success", "Tag updated.");
+  } catch (error) {
+    flash(req, "error", campusApiMessage(error));
+  }
+  res.redirect(`/admin/tags?slug=${encodeURIComponent(req.params.slug)}`);
+});
+
+app.post("/admin/tags/:slug/delete", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), verifyCsrf, async (req, res) => {
+  try {
+    await campusApi(`/tags/${encodeURIComponent(req.params.slug)}`, {
+      method: "DELETE",
+      headers: { "x-admin-user": String(req.admin.id) }
+    });
+    flash(req, "success", "Tag deactivated.");
+  } catch (error) {
+    flash(req, "error", campusApiMessage(error));
+  }
+  res.redirect("/admin/tags");
+});
+
 app.post("/admin/users/:userUuid/tags", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), verifyCsrf, async (req, res) => {
   try {
     await campusApi(`/users/${encodeURIComponent(req.params.userUuid)}/tags`, {
@@ -397,7 +603,7 @@ app.post("/admin/users/:userUuid/tags", requireRoles("CAMPUS_ADMIN", "USER_MANAG
     });
     flash(req, "success", "User tag assigned.");
   } catch (error) {
-    flash(req, "error", error.message || "Unable to assign tag.");
+    flash(req, "error", campusApiMessage(error));
   }
   res.redirect(req.get("referer") || `/admin/users/${encodeURIComponent(req.params.userUuid)}`);
 });
@@ -410,7 +616,7 @@ app.post("/admin/users/:userUuid/tags/:tag/delete", requireRoles("CAMPUS_ADMIN",
     });
     flash(req, "success", "User tag removed.");
   } catch (error) {
-    flash(req, "error", error.message || "Unable to remove tag.");
+    flash(req, "error", campusApiMessage(error));
   }
   res.redirect(req.get("referer") || `/admin/users/${encodeURIComponent(req.params.userUuid)}`);
 });

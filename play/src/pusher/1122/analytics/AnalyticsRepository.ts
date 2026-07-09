@@ -5,6 +5,7 @@ import type {
     CampusDashboardSummary,
     CampusInteractionEvent,
     CampusKnownUser,
+    CampusTagDefinition,
     CampusUserTag,
 } from "./AnalyticsTypes";
 
@@ -54,6 +55,15 @@ export interface AnalyticsRepository {
     assignTag(tag: CampusUserTag): Promise<void>;
     revokeTag(userUuid: string, tag: string, revokedBy?: string): Promise<void>;
     getActiveTags(userUuid: string): Promise<string[]>;
+    listTagDefinitions(): Promise<CampusTagDefinition[]>;
+    getTagDefinition(slug: string): Promise<CampusTagDefinition | undefined>;
+    upsertTagDefinition(
+        tag: Omit<CampusTagDefinition, "usageCount" | "assignedUsersCount" | "onlineUsersCount">
+    ): Promise<void>;
+    deleteTagDefinition(slug: string): Promise<void>;
+    seedTagDefinitions(
+        tags: Array<Omit<CampusTagDefinition, "usageCount" | "assignedUsersCount" | "onlineUsersCount">>
+    ): Promise<void>;
     listUsers(filter: CampusUserFilter): Promise<CampusKnownUser[]>;
     getUser(userUuid: string): Promise<CampusKnownUser | undefined>;
     addInteractionEvents(events: CampusInteractionEvent[]): Promise<void>;

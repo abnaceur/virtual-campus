@@ -99,3 +99,23 @@ Note: on some OSes, you will need to add this line to your `/etc/hosts` file:
 ### Troubleshooting
 
 See our [troubleshooting guide](docs/others/troubleshooting.md). 
+
+## 1122 Virtual Campus tags management
+
+When the 1122 admin-space stack is enabled, administrators can manage campus tags from:
+
+- `/admin/tags`
+- `/admin/users`
+- `/admin/users/:userUuid`
+
+The predefined `staff` tag is visual by default and updates the live map without forcing a reconnect. Other tags are stored for filtering, analytics, and attendance segmentation unless their visual badge flag is explicitly enabled.
+
+Manual QA checklist:
+
+1. Start the stack and open the admin space.
+2. Open `/admin/tags` and confirm the predefined tag library is visible.
+3. Create or edit a custom tag and verify it appears in the tag library.
+4. Open `/admin/users` or a user profile and assign `staff` to an online user.
+5. Confirm the user receives the blue `STAFF` badge in the live campus without refresh.
+6. Remove `staff` and confirm the badge disappears immediately.
+7. Assign a non-visual tag such as `mentor` and confirm it appears in admin UI chips but not as a live avatar badge.

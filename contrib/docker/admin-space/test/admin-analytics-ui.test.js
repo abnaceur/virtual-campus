@@ -15,6 +15,9 @@ test("analytics dashboard page renders values from the campus admin API", async 
   const originalFetch = global.fetch;
   let assignedTagRequestSeen = false;
   let removedTagRequestSeen = false;
+  let createdTagRequestSeen = false;
+  let updatedTagRequestSeen = false;
+  let deletedTagRequestSeen = false;
   global.fetch = async (url, options = {}) => {
     if (String(url).includes("/api/1122/admin/dashboard/summary")) {
       return new Response(JSON.stringify({
@@ -32,6 +35,20 @@ test("analytics dashboard page renders values from the campus admin API", async 
     if (String(url).includes("/api/1122/admin/live-users")) {
       return new Response(JSON.stringify({
         items: [{ displayName: "Ada", userUuid: "u-1", tags: ["staff"], roomName: "Main room", roomId: "room-a", world: "world-a", currentDurationSeconds: 600, lastSeenAt: new Date().toISOString() }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/users/u-1/tags") && (!options.method || options.method === "GET")) {
+      return new Response(JSON.stringify({
+        adminTags: ["student"],
+        effectiveTags: ["student", "staff"]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/users/u-1") && (!options.method || options.method === "GET")) {
+      return new Response(JSON.stringify({
+        user: { displayName: "Ada", userUuid: "u-1", email: "ada@1122.local", lastRoomId: "room-a", lastWorld: "world-a", lastSeenAt: new Date().toISOString() },
+        tags: ["student"],
+        recentSessions: [{ roomName: "Main room", roomId: "room-a", world: "world-a", startedAt: new Date().toISOString(), durationSeconds: 600, joinStatus: "connected" }],
+        recentInteractions: [{ eventType: "followRequestMessage", roomName: "Main room", occurredAt: new Date().toISOString() }]
       }), { status: 200, headers: { "content-type": "application/json" } });
     }
     if (String(url).includes("/api/1122/admin/users") && (!options.method || options.method === "GET")) {
@@ -58,6 +75,65 @@ test("analytics dashboard page renders values from the campus admin API", async 
           createdAt: new Date().toISOString()
         }]
       }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/tags") && (!options.method || options.method === "GET")) {
+      return new Response(JSON.stringify({
+        items: [{
+          slug: "staff",
+          label: "Staff",
+          description: "1122 team member",
+          category: "identity",
+          color: "#1B6EF3",
+          textColor: "#FFFFFF",
+          visualBadgeEnabled: true,
+          system: true,
+          active: true,
+          sortOrder: 10,
+          usageCount: 2,
+          assignedUsersCount: 2,
+          onlineUsersCount: 1
+        }, {
+          slug: "mentor",
+          label: "Mentor",
+          description: "Mentor profile",
+          category: "community",
+          color: "#7C3AED",
+          textColor: "#FFFFFF",
+          visualBadgeEnabled: false,
+          system: true,
+          active: true,
+          sortOrder: 70,
+          usageCount: 1,
+          assignedUsersCount: 1,
+          onlineUsersCount: 0
+        }, {
+          slug: "coach",
+          label: "Coach",
+          description: "Custom coach tag",
+          category: "community",
+          color: "#1B6EF3",
+          textColor: "#FFFFFF",
+          visualBadgeEnabled: false,
+          system: false,
+          active: false,
+          sortOrder: 150,
+          usageCount: 0,
+          assignedUsersCount: 0,
+          onlineUsersCount: 0
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/tags/coach") && options.method === "PATCH") {
+      updatedTagRequestSeen = true;
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/tags/coach") && options.method === "DELETE") {
+      deletedTagRequestSeen = true;
+      return new Response(null, { status: 204 });
+    }
+    if (String(url).includes("/api/1122/admin/tags") && options.method === "POST") {
+      createdTagRequestSeen = true;
+      return new Response(JSON.stringify({ ok: true }), { status: 201, headers: { "content-type": "application/json" } });
     }
     if (String(url).includes("/api/1122/admin/users/u-1/tags/staff") && options.method === "DELETE") {
       removedTagRequestSeen = true;
@@ -105,10 +181,30 @@ test("analytics dashboard page renders values from the campus admin API", async 
       assert.match(auditHtml, /admin@1122\.local/);
       assert.match(auditHtml, /staff/);
 
+      const tagsPage = await fetch(`${base}/admin/tags`, { headers: { cookie } });
+      const tagsHtml = await tagsPage.text();
+      assert.match(tagsHtml, /Tags Management/);
+      assert.match(tagsHtml, /Tag Library/);
+      assert.match(tagsHtml, /Live Badge Preview/);
+      assert.match(tagsHtml, /Staff/);
+      assert.match(tagsHtml, /View users/);
+      assert.match(tagsHtml, /All categories/);
+
+      const filteredTagsPage = await fetch(`${base}/admin/tags?status=visual&category=identity`, { headers: { cookie } });
+      const filteredTagsHtml = await filteredTagsPage.text();
+      assert.match(filteredTagsHtml, /Visual badge/);
+      assert.doesNotMatch(filteredTagsHtml, /Coach/);
+
       const usersPage = await fetch(`${base}/admin/users`, { headers: { cookie } });
       const usersHtml = await usersPage.text();
       assert.match(usersHtml, /Campus users/);
+      assert.match(usersHtml, /Assign tag/);
       const usersCsrf = usersHtml.match(/name="_csrf" value="([^"]+)"/)[1];
+
+      const userDetailPage = await fetch(`${base}/admin/users/u-1`, { headers: { cookie } });
+      const userDetailHtml = await userDetailPage.text();
+      assert.match(userDetailHtml, /Assigned tags/);
+      assert.match(userDetailHtml, /Effective tags/);
 
       const addTag = await fetch(`${base}/admin/users/u-1/tags`, {
         method: "POST",
@@ -127,6 +223,33 @@ test("analytics dashboard page renders values from the campus admin API", async 
       });
       assert.equal(removeTag.status, 302);
       assert.equal(removedTagRequestSeen, true);
+
+      const createTagPage = await fetch(`${base}/admin/tags`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ _csrf: usersCsrf, slug: "coach-plus", label: "Coach Plus", category: "community", color: "#1B6EF3", textColor: "#FFFFFF", active: "true" })
+      });
+      assert.equal(createTagPage.status, 302);
+      assert.equal(createdTagRequestSeen, true);
+
+      const updateTagPage = await fetch(`${base}/admin/tags/coach`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ _csrf: usersCsrf, label: "Coach", description: "Updated", category: "community", color: "#1B6EF3", textColor: "#FFFFFF", sortOrder: "150", active: "true" })
+      });
+      assert.equal(updateTagPage.status, 302);
+      assert.equal(updatedTagRequestSeen, true);
+
+      const deleteTagPage = await fetch(`${base}/admin/tags/coach/delete`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ _csrf: usersCsrf })
+      });
+      assert.equal(deleteTagPage.status, 302);
+      assert.equal(deletedTagRequestSeen, true);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

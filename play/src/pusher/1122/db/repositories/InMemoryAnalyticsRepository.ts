@@ -5,6 +5,7 @@ import type {
     CampusDashboardSummary,
     CampusInteractionEvent,
     CampusKnownUser,
+    CampusTagDefinition,
     CampusUserTag,
 } from "../../analytics/AnalyticsTypes";
 import type {
@@ -13,6 +14,7 @@ import type {
     CampusInteractionFilter,
     CampusUserFilter,
 } from "../../analytics/AnalyticsRepository";
+import { PREDEFINED_1122_TAGS } from "../../tags/TagDefinitions";
 
 export class InMemoryAnalyticsRepository implements AnalyticsRepository {
     private readonly users = new Map<string, CampusKnownUser>();
@@ -20,6 +22,16 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
     private readonly tags: CampusUserTag[] = [];
     private readonly interactions: CampusInteractionEvent[] = [];
     private readonly auditLogs: CampusAdminAuditLog[] = [];
+    private readonly tagDefinitions = new Map<
+        string,
+        Omit<CampusTagDefinition, "usageCount" | "assignedUsersCount" | "onlineUsersCount">
+    >();
+
+    public constructor() {
+        for (const tag of PREDEFINED_1122_TAGS) {
+            this.tagDefinitions.set(tag.slug, tag);
+        }
+    }
 
     public upsertUser(user: CampusKnownUser): Promise<void> {
         const existing = this.users.get(user.userUuid);
@@ -158,6 +170,58 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
         );
     }
 
+    public listTagDefinitions(): Promise<CampusTagDefinition[]> {
+        const onlineUsers = new Set(
+            Array.from(this.sessions.values())
+                .filter((session) => !session.endedAt)
+                .map((session) => session.userUuid)
+        );
+        return Promise.resolve(
+            Array.from(this.tagDefinitions.values())
+                .map((tag) => {
+                    const assignedUsers = new Set(
+                        this.tags
+                            .filter((entry) => entry.tag === tag.slug && entry.isActive)
+                            .map((entry) => entry.userUuid)
+                    );
+                    return {
+                        ...tag,
+                        usageCount: assignedUsers.size,
+                        assignedUsersCount: assignedUsers.size,
+                        onlineUsersCount: Array.from(assignedUsers).filter((userUuid) => onlineUsers.has(userUuid))
+                            .length,
+                    };
+                })
+                .sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label))
+        );
+    }
+
+    public getTagDefinition(slug: string): Promise<CampusTagDefinition | undefined> {
+        return this.listTagDefinitions().then((tags) => tags.find((tag) => tag.slug === slug));
+    }
+
+    public upsertTagDefinition(
+        tag: Omit<CampusTagDefinition, "usageCount" | "assignedUsersCount" | "onlineUsersCount">
+    ): Promise<void> {
+        this.tagDefinitions.set(tag.slug, tag);
+        return Promise.resolve();
+    }
+
+    public deleteTagDefinition(slug: string): Promise<void> {
+        this.tagDefinitions.delete(slug);
+        return Promise.resolve();
+    }
+
+    public seedTagDefinitions(
+        tags: Array<Omit<CampusTagDefinition, "usageCount" | "assignedUsersCount" | "onlineUsersCount">>
+    ): Promise<void> {
+        for (const tag of tags) {
+            const existing = this.tagDefinitions.get(tag.slug);
+            this.tagDefinitions.set(tag.slug, { ...existing, ...tag });
+        }
+        return Promise.resolve();
+    }
+
     public async listUsers(filter: CampusUserFilter): Promise<CampusKnownUser[]> {
         const search = filter.search?.toLowerCase();
         const liveUserUuids = new Set((await this.getLiveSessions()).map((session) => session.userUuid));
@@ -177,11 +241,22 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
                 return false;
             return true;
         });
-        return users.slice(filter.offset, filter.offset + filter.limit);
+        return users.slice(filter.offset, filter.offset + filter.limit).map((user) => ({
+            ...user,
+            tags: this.tags.filter((tag) => tag.userUuid === user.userUuid && tag.isActive).map((tag) => tag.tag),
+        }));
     }
 
     public getUser(userUuid: string): Promise<CampusKnownUser | undefined> {
-        return Promise.resolve(this.users.get(userUuid));
+        const user = this.users.get(userUuid);
+        return Promise.resolve(
+            user
+                ? {
+                      ...user,
+                      tags: this.tags.filter((tag) => tag.userUuid === userUuid && tag.isActive).map((tag) => tag.tag),
+                  }
+                : undefined
+        );
     }
 
     public addInteractionEvents(events: CampusInteractionEvent[]): Promise<void> {
@@ -251,6 +326,7 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
             sessionsToday: sessions.filter((session) => session.startedAt.toISOString().startsWith(today)).length,
             averageSessionMinutes: closed.length === 0 ? 0 : Math.round(totalDurationSeconds / closed.length / 60),
             totalAttendanceHours: Math.round((totalDurationSeconds / 3600) * 100) / 100,
+            usersWithTags: new Set(this.tags.filter((tag) => tag.isActive).map((tag) => tag.userUuid)).size,
             topRooms: Array.from(topRoomsMap.values())
                 .sort((a, b) => b.durationSeconds - a.durationSeconds)
                 .slice(0, 10),

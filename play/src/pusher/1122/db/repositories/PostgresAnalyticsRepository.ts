@@ -9,6 +9,7 @@ import type {
     CampusDashboardSummary,
     CampusInteractionEvent,
     CampusKnownUser,
+    CampusTagDefinition,
     CampusUserTag,
 } from "../../analytics/AnalyticsTypes";
 import type {
@@ -17,6 +18,7 @@ import type {
     CampusInteractionFilter,
     CampusUserFilter,
 } from "../../analytics/AnalyticsRepository";
+import { PREDEFINED_1122_TAGS } from "../../tags/TagDefinitions";
 import { InMemoryAnalyticsRepository } from "./InMemoryAnalyticsRepository";
 
 const { Pool: PgPool } = pg;
@@ -36,6 +38,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
             "utf8"
         );
         await this.pool.query(migration);
+        await this.seedTagDefinitions(PREDEFINED_1122_TAGS);
     }
 
     public async upsertUser(user: CampusKnownUser): Promise<void> {
@@ -237,6 +240,82 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         return result.rows.map((row) => row.tag);
     }
 
+    public async listTagDefinitions(): Promise<CampusTagDefinition[]> {
+        const result = await this.pool.query(
+            `SELECT d.*,
+                    COUNT(DISTINCT t.user_uuid) FILTER (WHERE t.is_active = true) AS usage_count,
+                    COUNT(DISTINCT t.user_uuid) FILTER (WHERE t.is_active = true) AS assigned_users_count,
+                    COUNT(DISTINCT s.user_uuid) FILTER (WHERE s.ended_at IS NULL) AS online_users_count
+             FROM vc_tag_definitions d
+             LEFT JOIN vc_user_tags t ON t.tag = d.slug
+             LEFT JOIN vc_attendance_sessions s ON s.user_uuid = t.user_uuid AND s.ended_at IS NULL AND t.is_active = true
+             GROUP BY d.id
+             ORDER BY d.sort_order ASC, d.label ASC`
+        );
+        return result.rows.map(rowToTagDefinition);
+    }
+
+    public async getTagDefinition(slug: string): Promise<CampusTagDefinition | undefined> {
+        const result = await this.pool.query(
+            `SELECT d.*,
+                    COUNT(DISTINCT t.user_uuid) FILTER (WHERE t.is_active = true) AS usage_count,
+                    COUNT(DISTINCT t.user_uuid) FILTER (WHERE t.is_active = true) AS assigned_users_count,
+                    COUNT(DISTINCT s.user_uuid) FILTER (WHERE s.ended_at IS NULL) AS online_users_count
+             FROM vc_tag_definitions d
+             LEFT JOIN vc_user_tags t ON t.tag = d.slug
+             LEFT JOIN vc_attendance_sessions s ON s.user_uuid = t.user_uuid AND s.ended_at IS NULL AND t.is_active = true
+             WHERE d.slug = $1
+             GROUP BY d.id`,
+            [slug]
+        );
+        return result.rows[0] ? rowToTagDefinition(result.rows[0]) : undefined;
+    }
+
+    public async upsertTagDefinition(
+        tag: Omit<CampusTagDefinition, "usageCount" | "assignedUsersCount" | "onlineUsersCount">
+    ): Promise<void> {
+        await this.pool.query(
+            `INSERT INTO vc_tag_definitions
+                (slug, label, description, category, color, text_color, visual_badge_enabled, system, active, sort_order, created_at, updated_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11, now()), COALESCE($12, now()))
+             ON CONFLICT (slug) DO UPDATE SET
+                label = EXCLUDED.label,
+                description = EXCLUDED.description,
+                category = EXCLUDED.category,
+                color = EXCLUDED.color,
+                text_color = EXCLUDED.text_color,
+                visual_badge_enabled = EXCLUDED.visual_badge_enabled,
+                system = EXCLUDED.system,
+                active = EXCLUDED.active,
+                sort_order = EXCLUDED.sort_order,
+                updated_at = now()`,
+            [
+                tag.slug,
+                tag.label,
+                tag.description,
+                tag.category,
+                tag.color,
+                tag.textColor,
+                tag.visualBadgeEnabled,
+                tag.system,
+                tag.active,
+                tag.sortOrder,
+                tag.createdAt,
+                tag.updatedAt,
+            ]
+        );
+    }
+
+    public async deleteTagDefinition(slug: string): Promise<void> {
+        await this.pool.query("DELETE FROM vc_tag_definitions WHERE slug = $1", [slug]);
+    }
+
+    public async seedTagDefinitions(
+        tags: Array<Omit<CampusTagDefinition, "usageCount" | "assignedUsersCount" | "onlineUsersCount">>
+    ): Promise<void> {
+        await Promise.all(tags.map(async (tag) => this.upsertTagDefinition(tag)));
+    }
+
     public async listUsers(filter: CampusUserFilter): Promise<CampusKnownUser[]> {
         const result = await this.pool.query(
             `SELECT u.* FROM vc_users u
@@ -248,12 +327,25 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
              LIMIT $5 OFFSET $6`,
             [filter.search, filter.tag, !!filter.staffOnly, !!filter.onlineOnly, filter.limit, filter.offset]
         );
-        return result.rows.map(rowToUser);
+        return Promise.all(
+            result.rows.map(async (row) => {
+                const user = rowToUser(row);
+                return {
+                    ...user,
+                    tags: await this.getActiveTags(user.userUuid),
+                };
+            })
+        );
     }
 
     public async getUser(userUuid: string): Promise<CampusKnownUser | undefined> {
         const result = await this.pool.query("SELECT * FROM vc_users WHERE user_uuid = $1", [userUuid]);
-        return result.rows[0] ? rowToUser(result.rows[0]) : undefined;
+        return result.rows[0]
+            ? {
+                  ...rowToUser(result.rows[0]),
+                  tags: await this.getActiveTags(userUuid),
+              }
+            : undefined;
     }
 
     public async addInteractionEvents(events: CampusInteractionEvent[]): Promise<void> {
@@ -363,6 +455,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     }): Promise<CampusDashboardSummary> {
         const memory = new InMemoryAnalyticsRepository();
         const sessions = await this.listSessions({ ...filter, limit: 10000, offset: 0 });
+        await memory.seedTagDefinitions(await this.listTagDefinitions());
         await Promise.all(
             sessions.map(async (session) => {
                 await memory.startSession(session);
@@ -373,6 +466,23 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
                     await memory.closeSession(session.sessionId, session.closeReason ?? "closed", session.endedAt);
                 }
             })
+        );
+        const activeAssignments = await this.pool.query(
+            "SELECT user_uuid, tag, source, assigned_by, assigned_at, revoked_by, revoked_at, is_active FROM vc_user_tags WHERE is_active = true"
+        );
+        await Promise.all(
+            activeAssignments.rows.map(async (row) =>
+                memory.assignTag({
+                    userUuid: row.user_uuid,
+                    tag: row.tag,
+                    source: row.source,
+                    assignedBy: row.assigned_by,
+                    assignedAt: row.assigned_at,
+                    revokedBy: row.revoked_by,
+                    revokedAt: row.revoked_at,
+                    isActive: row.is_active,
+                })
+            )
         );
         await memory.addInteractionEvents(await this.listInteractionEvents({ ...filter, limit: 10000, offset: 0 }));
         return memory.getDashboardSummary(filter);
@@ -470,5 +580,25 @@ function rowToInteraction(row: RowRecord): CampusInteractionEvent {
                 : { x: row.position_x as number, y: row.position_y as number },
         metadata: row.metadata_json as Record<string, unknown> | undefined,
         occurredAt: row.occurred_at as Date,
+    };
+}
+
+function rowToTagDefinition(row: RowRecord): CampusTagDefinition {
+    return {
+        slug: row.slug as string,
+        label: row.label as string,
+        description: row.description as string | undefined,
+        category: row.category as string,
+        color: row.color as string,
+        textColor: row.text_color as string,
+        visualBadgeEnabled: row.visual_badge_enabled as boolean,
+        system: row.system as boolean,
+        active: row.active as boolean,
+        sortOrder: row.sort_order as number,
+        usageCount: Number(row.usage_count ?? 0),
+        assignedUsersCount: Number(row.assigned_users_count ?? 0),
+        onlineUsersCount: Number(row.online_users_count ?? 0),
+        createdAt: row.created_at as Date | undefined,
+        updatedAt: row.updated_at as Date | undefined,
     };
 }

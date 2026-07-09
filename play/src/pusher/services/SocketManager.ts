@@ -71,7 +71,7 @@ import type { UpgradeFailedData } from "../controllers/IoSocketController";
 import { eventProcessor } from "../models/eventProcessorInit";
 import { attendanceSessionService } from "../1122/analytics/AttendanceSessionService";
 import { interactionCaptureService } from "../1122/analytics/InteractionCaptureService";
-import { STAFF_BADGE_PLAYER_VARIABLE } from "../../1122/StaffBadge";
+import { STAFF_BADGE_PLAYER_VARIABLE, VISUAL_TAG_PLAYER_VARIABLE } from "../../1122/StaffBadge";
 import { emitInBatch } from "./IoSocketHelpers";
 import { clientEventsEmitter } from "./ClientEventsEmitter";
 import { gaugeManager } from "./GaugeManager";
@@ -229,49 +229,102 @@ export class SocketManager implements ZoneEventListener {
     }
 
     public emitStaffBadgeLiveUpdate(userUuid: string, enabled: boolean): void {
+        const liveTags = new Set<string>();
+        for (const room of this.rooms.values()) {
+            for (const listener of room.getListeners()) {
+                const socketData = listener.getUserData();
+                if (socketData.userUuid !== userUuid) {
+                    continue;
+                }
+                for (const tag of socketData.tags) {
+                    if (tag !== "staff") {
+                        liveTags.add(tag);
+                    }
+                }
+            }
+        }
+
+        if (enabled) {
+            liveTags.add("staff");
+        }
+
+        this.emitVisualTagLiveUpdate(
+            userUuid,
+            enabled ? { slug: "staff", label: "STAFF", color: "#1B6EF3", textColor: "#FFFFFF" } : undefined,
+            [...liveTags]
+        );
+    }
+
+    public emitVisualTagLiveUpdate(
+        userUuid: string,
+        visualTag?: { slug: string; label: string; color: string; textColor: string },
+        tags: string[] = []
+    ): void {
         for (const room of this.rooms.values()) {
             const listeners = Array.from(room.getListeners());
             const affectedSockets = listeners.filter((listener) => listener.getUserData().userUuid === userUuid);
 
             for (const affectedSocket of affectedSockets) {
                 const socketData = affectedSocket.getUserData();
-
-                socketData.tags = enabled
-                    ? Array.from(new Set([...socketData.tags, "staff"])).sort()
-                    : socketData.tags.filter((tag) => tag !== "staff");
+                if (tags.length > 0) {
+                    socketData.tags = [...tags];
+                }
                 attendanceSessionService.heartbeat(socketData);
 
                 if (socketData.userId === undefined) {
                     continue;
                 }
 
-                const playerDetailsUpdatedMessage: PlayerDetailsUpdatedMessage = {
-                    userId: socketData.userId,
-                    details: {
-                        outlineColor: undefined,
-                        removeOutlineColor: undefined,
-                        showVoiceIndicator: undefined,
-                        availabilityStatus: AvailabilityStatus.UNCHANGED,
-                        setVariable: {
-                            name: STAFF_BADGE_PLAYER_VARIABLE,
-                            value: JSON.stringify(enabled),
-                            public: true,
-                            persist: false,
-                            ttl: undefined,
-                            scope: SetPlayerVariableMessage_Scope.ROOM,
+                const updates: PlayerDetailsUpdatedMessage[] = [
+                    {
+                        userId: socketData.userId,
+                        details: {
+                            outlineColor: undefined,
+                            removeOutlineColor: undefined,
+                            showVoiceIndicator: undefined,
+                            availabilityStatus: AvailabilityStatus.UNCHANGED,
+                            setVariable: {
+                                name: VISUAL_TAG_PLAYER_VARIABLE,
+                                value: JSON.stringify(visualTag ?? null),
+                                public: true,
+                                persist: false,
+                                ttl: undefined,
+                                scope: SetPlayerVariableMessage_Scope.ROOM,
+                            },
+                            chatID: undefined,
+                            sayMessage: undefined,
                         },
-                        chatID: undefined,
-                        sayMessage: undefined,
                     },
-                };
-
-                for (const listener of listeners) {
-                    listener.getUserData().emitInBatch({
-                        message: {
-                            $case: "playerDetailsUpdatedMessage",
-                            playerDetailsUpdatedMessage,
+                    {
+                        userId: socketData.userId,
+                        details: {
+                            outlineColor: undefined,
+                            removeOutlineColor: undefined,
+                            showVoiceIndicator: undefined,
+                            availabilityStatus: AvailabilityStatus.UNCHANGED,
+                            setVariable: {
+                                name: STAFF_BADGE_PLAYER_VARIABLE,
+                                value: JSON.stringify(visualTag?.slug === "staff"),
+                                public: true,
+                                persist: false,
+                                ttl: undefined,
+                                scope: SetPlayerVariableMessage_Scope.ROOM,
+                            },
+                            chatID: undefined,
+                            sayMessage: undefined,
                         },
-                    });
+                    },
+                ];
+
+                for (const playerDetailsUpdatedMessage of updates) {
+                    for (const listener of listeners) {
+                        listener.getUserData().emitInBatch({
+                            message: {
+                                $case: "playerDetailsUpdatedMessage",
+                                playerDetailsUpdatedMessage,
+                            },
+                        });
+                    }
                 }
             }
         }

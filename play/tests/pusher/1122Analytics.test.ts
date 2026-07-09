@@ -83,8 +83,10 @@ function makeSocket(overrides: Partial<SocketData> = {}): {
 }
 
 describe("1122 virtual campus analytics", () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         vi.resetModules();
+        const { register } = await import("prom-client");
+        register.clear();
         setPusherEnv();
     });
 
@@ -125,6 +127,98 @@ describe("1122 virtual campus analytics", () => {
             "staff",
             "student",
         ]);
+    });
+
+    it("seeds predefined tags idempotently and blocks assigning inactive tags", async () => {
+        const { userTagService } = await import("../../src/pusher/1122/tags/UserTagService");
+
+        await userTagService.syncPredefinedTags();
+        await userTagService.syncPredefinedTags();
+        const available = await userTagService.getAvailableTags();
+        expect(available.find((tag) => tag.slug === "staff")?.visualBadgeEnabled).toBe(true);
+
+        await userTagService.createTag(
+            {
+                slug: "coach",
+                label: "Coach",
+                description: "Campus coach",
+                category: "community",
+                color: "#1B6EF3",
+                textColor: "#FFFFFF",
+                visualBadgeEnabled: false,
+                system: false,
+                active: false,
+                sortOrder: 500,
+            },
+            "admin-user"
+        );
+
+        await expect(userTagService.assignTag("inactive-user", "coach", "admin-user")).rejects.toThrow("TAG_INACTIVE");
+
+        const activeTags = await userTagService.getAvailableTags();
+        const allTags = await userTagService.getAllTags();
+        expect(activeTags.find((tag) => tag.slug === "coach")).toBeUndefined();
+        expect(allTags.find((tag) => tag.slug === "coach")).toBeDefined();
+    });
+
+    it("creates, updates, and protects system tag definitions", async () => {
+        const { userTagService } = await import("../../src/pusher/1122/tags/UserTagService");
+
+        const created = await userTagService.createTag(
+            {
+                slug: "speaker-guest",
+                label: "Speaker Guest",
+                description: "Temporary speaker profile",
+                category: "event",
+                color: "#123456",
+                textColor: "#FFFFFF",
+                visualBadgeEnabled: false,
+                system: false,
+                active: true,
+                sortOrder: 210,
+            },
+            "admin-user"
+        );
+        expect(created.slug).toBe("speaker-guest");
+
+        const updated = await userTagService.updateTag(
+            "speaker-guest",
+            { label: "Speaker Guest Updated", color: "#654321", sortOrder: 220 },
+            "admin-user"
+        );
+        expect(updated.after.label).toBe("Speaker Guest Updated");
+        expect(updated.after.color).toBe("#654321");
+
+        await expect(userTagService.deleteTag("staff", "admin-user")).rejects.toThrow("SYSTEM_TAG_CANNOT_BE_DELETED");
+        await expect(userTagService.deleteTag("speaker-guest", "admin-user")).resolves.toBeUndefined();
+        await expect(userTagService.getTag("speaker-guest")).resolves.toBeUndefined();
+    });
+
+    it("emits live updates only for visual tag assignments", async () => {
+        const { userTagService } = await import("../../src/pusher/1122/tags/UserTagService");
+        const { socketManager } = await import("../../src/pusher/services/SocketManager");
+
+        const visualUpdateSpy = vi.spyOn(socketManager, "emitVisualTagLiveUpdate");
+
+        await userTagService.assignTag("mentor-user", "mentor", "admin-user");
+        expect(visualUpdateSpy).not.toHaveBeenCalled();
+
+        await userTagService.assignTag("staff-visual-user", "staff", "admin-user");
+        expect(visualUpdateSpy).toHaveBeenCalledTimes(1);
+        expect(visualUpdateSpy).toHaveBeenLastCalledWith(
+            "staff-visual-user",
+            {
+                slug: "staff",
+                label: "STAFF",
+                color: "#1B6EF3",
+                textColor: "#FFFFFF",
+            },
+            ["staff"]
+        );
+
+        await userTagService.revokeTag("staff-visual-user", "staff", "admin-user");
+        expect(visualUpdateSpy).toHaveBeenCalledTimes(2);
+        expect(visualUpdateSpy).toHaveBeenLastCalledWith("staff-visual-user", undefined, []);
     });
 
     it("captures sanitized interaction events and samples movement", async () => {

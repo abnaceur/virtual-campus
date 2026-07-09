@@ -1,3 +1,5 @@
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
 CREATE TABLE IF NOT EXISTS vc_users (
     id BIGSERIAL PRIMARY KEY,
     user_uuid TEXT NOT NULL UNIQUE,
@@ -30,6 +32,22 @@ CREATE TABLE IF NOT EXISTS vc_user_tags (
 CREATE UNIQUE INDEX IF NOT EXISTS vc_user_tags_active_unique
     ON vc_user_tags (user_uuid, tag)
     WHERE is_active = true;
+
+CREATE TABLE IF NOT EXISTS vc_tag_definitions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL,
+    description TEXT,
+    category TEXT NOT NULL,
+    color TEXT NOT NULL,
+    text_color TEXT NOT NULL,
+    visual_badge_enabled BOOLEAN NOT NULL DEFAULT false,
+    system BOOLEAN NOT NULL DEFAULT false,
+    active BOOLEAN NOT NULL DEFAULT true,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS vc_attendance_sessions (
     id BIGSERIAL PRIMARY KEY,

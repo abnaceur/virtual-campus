@@ -2,7 +2,7 @@ import type { Application, Request } from "express";
 import express from "express";
 import { analyticsRepository } from "../db/Database";
 import { userTagService } from "../tags/UserTagService";
-import { socketManager } from "../../services/SocketManager";
+import type { CampusTagDefinition } from "../analytics/AnalyticsTypes";
 import { admin1122DashboardService } from "./Admin1122DashboardService";
 import { admin1122ExportService } from "./Admin1122ExportService";
 import { admin1122AuthMiddleware } from "./Admin1122AuthMiddleware";
@@ -41,6 +41,55 @@ export class Admin1122Controller {
                 );
             } catch (error) {
                 next(error);
+            }
+        });
+
+        router.get("/tags", async (_req, res, next) => {
+            try {
+                res.json({ items: await userTagService.getAllTags() });
+            } catch (error) {
+                next(error);
+            }
+        });
+
+        router.post("/tags", async (req, res, next) => {
+            try {
+                const tag = await userTagService.createTag(
+                    this.parseTagDefinition(req.body),
+                    req.header("x-admin-user") ?? undefined
+                );
+                res.status(201).json(tag);
+            } catch (error) {
+                this.handleTagError(error, res, next);
+            }
+        });
+
+        router.patch("/tags/:slug", async (req, res, next) => {
+            try {
+                const { before, after } = await userTagService.updateTag(
+                    req.params.slug,
+                    this.parseTagPatch(req.body),
+                    req.header("x-admin-user") ?? undefined
+                );
+                if (this.shouldRefreshVisualTagAssignments(before, after)) {
+                    await this.refreshLiveVisualTagAssignments(req.params.slug);
+                }
+                res.json(after);
+            } catch (error) {
+                this.handleTagError(error, res, next);
+            }
+        });
+
+        router.delete("/tags/:slug", async (req, res, next) => {
+            try {
+                const before = await userTagService.getTag(req.params.slug);
+                await userTagService.deleteTag(req.params.slug, req.header("x-admin-user") ?? undefined);
+                if (before?.visualBadgeEnabled) {
+                    await this.refreshLiveVisualTagAssignments(req.params.slug);
+                }
+                res.status(204).send();
+            } catch (error) {
+                this.handleTagError(error, res, next);
             }
         });
 
@@ -116,6 +165,16 @@ export class Admin1122Controller {
             }
         });
 
+        router.get("/users/:userUuid/tags", async (req, res, next) => {
+            try {
+                const adminTags = await analyticsRepository.getActiveTags(req.params.userUuid);
+                const effectiveTags = await userTagService.getEffectiveTags(req.params.userUuid, []);
+                res.json({ adminTags, effectiveTags });
+            } catch (error) {
+                next(error);
+            }
+        });
+
         router.post("/users/:userUuid/tags", async (req, res, next) => {
             try {
                 const tag = req.body?.tag;
@@ -124,12 +183,9 @@ export class Admin1122Controller {
                     return;
                 }
                 await userTagService.assignTag(req.params.userUuid, tag, req.header("x-admin-user") ?? undefined);
-                if (tag === "staff") {
-                    socketManager.emitStaffBadgeLiveUpdate(req.params.userUuid, true);
-                }
                 res.status(204).send();
             } catch (error) {
-                next(error);
+                this.handleTagError(error, res, next);
             }
         });
 
@@ -140,12 +196,9 @@ export class Admin1122Controller {
                     req.params.tag,
                     req.header("x-admin-user") ?? undefined
                 );
-                if (req.params.tag === "staff") {
-                    socketManager.emitStaffBadgeLiveUpdate(req.params.userUuid, false);
-                }
                 res.status(204).send();
             } catch (error) {
-                next(error);
+                this.handleTagError(error, res, next);
             }
         });
 
@@ -249,5 +302,93 @@ export class Admin1122Controller {
         });
 
         app.use("/api/1122/admin", router);
+    }
+
+    private parseTagDefinition(
+        input: unknown
+    ): Omit<CampusTagDefinition, "usageCount" | "assignedUsersCount" | "onlineUsersCount"> {
+        const body = (input ?? {}) as Record<string, unknown>;
+        return {
+            slug: typeof body.slug === "string" ? body.slug.trim() : "",
+            label: typeof body.label === "string" ? body.label.trim() : "",
+            description: typeof body.description === "string" ? body.description : undefined,
+            category: typeof body.category === "string" ? body.category.trim() : "",
+            color: typeof body.color === "string" ? body.color.trim() : "",
+            textColor: typeof body.textColor === "string" ? body.textColor.trim() : "",
+            visualBadgeEnabled: body.visualBadgeEnabled === true,
+            system: body.system === true,
+            active: body.active !== false,
+            sortOrder: Number(body.sortOrder ?? 0),
+            createdAt: undefined,
+            updatedAt: undefined,
+        };
+    }
+
+    private parseTagPatch(
+        input: unknown
+    ): Partial<Omit<CampusTagDefinition, "usageCount" | "assignedUsersCount" | "onlineUsersCount" | "slug">> {
+        const body = (input ?? {}) as Record<string, unknown>;
+        return {
+            label: typeof body.label === "string" ? body.label : undefined,
+            description: typeof body.description === "string" ? body.description : undefined,
+            category: typeof body.category === "string" ? body.category : undefined,
+            color: typeof body.color === "string" ? body.color : undefined,
+            textColor: typeof body.textColor === "string" ? body.textColor : undefined,
+            visualBadgeEnabled: typeof body.visualBadgeEnabled === "boolean" ? body.visualBadgeEnabled : undefined,
+            active: typeof body.active === "boolean" ? body.active : undefined,
+            sortOrder: typeof body.sortOrder === "number" ? body.sortOrder : undefined,
+        };
+    }
+
+    private handleTagError(error: unknown, res: express.Response, next: express.NextFunction): void {
+        if (error instanceof Error) {
+            const code = error.message;
+            if (["TAG_NOT_FOUND", "TAG_NOT_ASSIGNED"].includes(code)) {
+                res.status(404).json({ error: code });
+                return;
+            }
+            if (
+                [
+                    "TAG_INACTIVE",
+                    "TAG_ALREADY_ASSIGNED",
+                    "SYSTEM_TAG_CANNOT_BE_DELETED",
+                    "INVALID_TAG_SLUG",
+                    "INVALID_COLOR",
+                    "TAG_ALREADY_EXISTS",
+                    "TAG_LABEL_REQUIRED",
+                    "TAG_CATEGORY_REQUIRED",
+                ].includes(code)
+            ) {
+                res.status(400).json({ error: code });
+                return;
+            }
+        }
+        next(error);
+    }
+
+    private async refreshLiveVisualTagAssignments(slug: string): Promise<void> {
+        const liveSessions = await analyticsRepository.getLiveSessions();
+        const affectedUsers = new Set(
+            liveSessions.filter((session) => session.tags.includes(slug)).map((session) => session.userUuid)
+        );
+        await Promise.all(
+            Array.from(affectedUsers).map(async (userUuid) => userTagService.syncLiveVisualTagForUser(userUuid, slug))
+        );
+    }
+
+    private shouldRefreshVisualTagAssignments(before: CampusTagDefinition, after: CampusTagDefinition): boolean {
+        if (before.visualBadgeEnabled !== after.visualBadgeEnabled) {
+            return true;
+        }
+        if (!before.visualBadgeEnabled && !after.visualBadgeEnabled) {
+            return false;
+        }
+        return (
+            before.active !== after.active ||
+            before.label !== after.label ||
+            before.color !== after.color ||
+            before.textColor !== after.textColor ||
+            before.sortOrder !== after.sortOrder
+        );
     }
 }
