@@ -16,6 +16,7 @@ import {
     LOGROCKET_ID,
     AUTOLOGIN_URL,
     GOOGLE_DRIVE_PICKER_CLIENT_ID,
+    START_ROOM_URL,
 } from "../enums/EnvironmentVariable";
 import { validateQuery } from "../services/QueryValidator";
 import { BaseHttpController } from "./BaseHttpController";
@@ -86,6 +87,16 @@ export class FrontController extends BaseHttpController {
         return `${protocol}://${req.get("host")}${req.originalUrl}`;
     }
 
+    private redirectToStartRoom(req: Request, res: Response): void {
+        debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+
+        if (!START_ROOM_URL || START_ROOM_URL === "/") {
+            return this.displayFront(req, res, this.getFullUrl(req));
+        }
+
+        res.status(303).redirect(START_ROOM_URL);
+    }
+
     front(): void {
         this.app.get("/_/{*splat}", (req: Request, res: Response) => {
             debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
@@ -146,8 +157,7 @@ export class FrontController extends BaseHttpController {
         });
 
         this.app.get("/", (req: Request, res: Response) => {
-            debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
-            return this.displayFront(req, res, this.getFullUrl(req));
+            return this.redirectToStartRoom(req, res);
         });
 
         this.app.get("/index.html", (req: Request, res: Response) => {
