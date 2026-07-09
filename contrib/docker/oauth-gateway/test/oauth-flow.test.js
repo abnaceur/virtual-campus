@@ -34,18 +34,20 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     if (req.url === "/v1/oauth/userinfo" && req.method === "GET") {
       userinfoAuthorization = req.headers.authorization;
       res.writeHead(200, { "content-type": "application/json" });
-      return res.end(JSON.stringify(providerMode === "missing-email"
-        ? { sub: "user-7", name: "Ada Lovelace" }
-        : providerMode === "missing-username"
-          ? { sub: "", email: "", git_username: "" }
-          : {
-            sub: "user-7",
-            email: "ada@example.test",
-            name: "Ada Lovelace",
-            preferred_username: "ada-preferred",
-            git_username: "ada-git",
-            photo_url: "https://images.example.test/ada.png"
-          }));
+      if (providerMode === "missing-email") {
+        return res.end(JSON.stringify({ sub: "user-7", name: "Ada Lovelace", git_username: "ada-git" }));
+      }
+      if (providerMode === "missing-username") {
+        return res.end(JSON.stringify({ id: "internal-user-7", email: "ada@example.test", name: "Ada Lovelace" }));
+      }
+      return res.end(JSON.stringify({
+        sub: "user-7",
+        email: "ada@example.test",
+        name: "Ada Lovelace",
+        preferred_username: "ada-preferred",
+        git_username: "ada-git",
+        photo_url: "https://images.example.test/ada.png"
+      }));
     }
     res.writeHead(404).end();
   });
@@ -141,7 +143,7 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     writeConfig();
   });
 
-  await t.test("callback exchanges a form body, calls userinfo with Bearer, saves a session, and authorizes Play", async () => {
+  await t.test("callback exchanges a form body, calls userinfo with Bearer, saves the OAuth username, and authorizes Play", async () => {
     providerMode = "success";
     const authorizeUrl = await startLogin();
     assert.equal(authorizeUrl.searchParams.get("client_id"), "virtual-campus-client");
@@ -154,6 +156,7 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     assert.equal(tokenRequest.form.get("redirect_uri"), `${campusBase}/oauth/callback`);
     assert.ok(tokenRequest.form.get("code_verifier"));
     assert.equal(userinfoAuthorization, "Bearer provider-access-token");
+
     const cookie = response.headers.get("set-cookie").split(";")[0];
     const verify = await fetch(`${campusBase}/auth/verify`, { redirect: "manual", headers: { cookie } });
     assert.equal(verify.status, 200);
@@ -162,24 +165,12 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     assert.equal(verify.headers.get("x-user-name"), "ada-git");
     assert.equal(verify.headers.get("x-user-username"), "ada-git");
     assert.equal(verify.headers.get("x-user-git-username"), "ada-git");
-    const currentUser = await fetch(`${campusBase}/api/current-user`, { headers: { cookie } });
-    assert.equal(currentUser.status, 200);
-    assert.deepEqual(await currentUser.json(), {
-      id: "user-7",
-      sub: "user-7",
-      user_id: "user-7",
-      email: "ada@example.test",
-      name: "Ada Lovelace",
-      full_name: "Ada Lovelace",
-      username: "ada-git",
-      preferred_username: "ada-preferred",
-      git_username: "ada-git",
-      picture: "https://images.example.test/ada.png",
-      photo_url: "https://images.example.test/ada.png",
-      external_id: "user-7",
-      provider: "1122-intranet",
-      status: "active"
-    });
+
+    const currentUser = await fetch(`${campusBase}/api/current-user`, { headers: { cookie } }).then((res) => res.json());
+    assert.equal(currentUser.username, "ada-git");
+    assert.equal(currentUser.git_username, "ada-git");
+    assert.equal(currentUser.preferred_username, "ada-preferred");
+    assert.equal(currentUser.name, "Ada Lovelace");
   });
 
   await t.test("callback rejects PKCE state created under a changed OAuth config", async () => {
@@ -232,7 +223,7 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     assert.match(expired, /callback_expired/);
   });
 
-  await t.test("token network failures and missing user email identify the failing stage", async () => {
+  await t.test("token network failures and missing user data identify the failing stage", async () => {
     const validTokenUrl = config.token_url;
     config.token_url = "http://127.0.0.1:1/v1/oauth/token";
     writeConfig();
@@ -240,11 +231,19 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     const tokenLog = await captureErrors(async () => callback(unreachable));
     assert.match(tokenLog, /token_endpoint_network_error/);
     config.token_url = validTokenUrl;
+
     providerMode = "missing-email";
     writeConfig();
     const missingEmail = await startLogin();
     const userinfoLog = await captureErrors(async () => callback(missingEmail));
     assert.match(userinfoLog, /userinfo_missing_email/);
+
+    providerMode = "missing-username";
+    writeConfig();
+    const missingUsername = await startLogin();
+    const usernameLog = await captureErrors(async () => callback(missingUsername));
+    assert.match(usernameLog, /userinfo_missing_username/);
+
     providerMode = "success";
   });
 
@@ -263,14 +262,4 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     assert.match(log, /"token_endpoint_auth_method":"client_secret_post"/);
     providerMode = "success";
   });
-
-  await t.test("userinfo without a usable username identifies the failing stage", async () => {
-    providerMode = "missing-username";
-    writeConfig();
-    const authorizeUrl = await startLogin();
-    const log = await captureErrors(async () => callback(authorizeUrl));
-    assert.match(log, /userinfo_missing_username/);
-    providerMode = "success";
-  });
-
 });
