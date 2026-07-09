@@ -99,11 +99,28 @@ function sanitizeUsername(value) {
   if (!cleaned) return "";
   return cleaned.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 32);
 }
+function resolveOAuthFullName(raw) {
+  const profile = raw && typeof raw === "object" ? raw : {};
+  return String(profile.name || profile.fullName || profile.full_name || profile.display_name || "").trim();
+}
 function resolveOAuthUsername(raw) {
+  const profile = raw && typeof raw === "object" ? raw : {};
+  const fullName = resolveOAuthFullName(profile);
   return (
-    sanitizeUsername(raw.git_username) ||
-    sanitizeUsername(raw.preferred_username) ||
-    sanitizeUsername(raw.username)
+    sanitizeUsername(profile.git_username) ||
+    sanitizeUsername(profile.preferred_username) ||
+    sanitizeUsername(profile.username) ||
+    sanitizeUsername(fullName)
+  );
+}
+function resolveSessionUsername(user) {
+  const profile = user && typeof user === "object" ? user : {};
+  return (
+    sanitizeUsername(profile.username) ||
+    sanitizeUsername(profile.git_username) ||
+    sanitizeUsername(profile.preferred_username) ||
+    sanitizeUsername(profile.full_name) ||
+    sanitizeUsername(profile.name)
   );
 }
 function normalizeUserProfile(profile) {
@@ -113,7 +130,7 @@ function normalizeUserProfile(profile) {
   const username = resolveOAuthUsername(raw);
   const gitUsername = sanitizeUsername(raw.git_username);
   const preferredUsername = sanitizeUsername(raw.preferred_username);
-  const name = String(raw.name || raw.fullName || raw.full_name || raw.display_name || username || "").trim();
+  const name = resolveOAuthFullName(raw) || username;
   const photo = String(raw.picture || raw.avatar || raw.avatar_url || raw.photo_url || "").trim();
   return {
     externalId,
@@ -222,12 +239,12 @@ app.get("/auth/verify", (req, res) => {
   }
   if (req.session.user_status === "blocked" || req.session.user_status === "inactive") return res.status(403).send(brandedPage("Access blocked", `<h1>Campus access unavailable</h1><p class="error">Your 1122 Virtual Campus account is not active. Contact an administrator.</p>`));
   const user = req.session.user_data;
-  const username = user.username || user.git_username || user.preferred_username || user.name || user.full_name || "";
+  const username = resolveSessionUsername(user);
   res.set({
     "X-User-ID": String(user.id || user.sub || user.user_id || ""),
     "X-User-Email": String(user.email || ""),
     "X-User-Name": String(username),
-    "X-User-Username": String(user.username || ""),
+    "X-User-Username": String(username),
     "X-User-Git-Username": String(user.git_username || ""),
     "X-User-Photo": String(user.picture || user.photo_url || "")
   });
@@ -359,14 +376,6 @@ app.get("/oauth/callback", async (req, res) => {
       });
     }
     const profile = normalizeUserProfile(userResponse.data);
-    if (!profile.username) {
-      return oauthFailure(
-        req,
-        res,
-        "userinfo_missing_username",
-        "Authentication with 1122 Intranet failed: the OAuth profile did not return a usable username."
-      );
-    }
     if (!profile.externalId) {
       return oauthFailure(req, res, "userinfo_missing_subject", "Authentication with 1122 Intranet failed: the provider did not return a user identifier.");
     }
@@ -448,4 +457,5 @@ app.locals.resolvedConfig = resolvedConfig;
 app.locals.oauthConfigFingerprint = oauthConfigFingerprint;
 app.locals.normalizeUserProfile = normalizeUserProfile;
 app.locals.resolveOAuthUsername = resolveOAuthUsername;
+app.locals.resolveSessionUsername = resolveSessionUsername;
 module.exports = app;
