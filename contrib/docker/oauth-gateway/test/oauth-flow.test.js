@@ -37,8 +37,11 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
       if (providerMode === "missing-email") {
         return res.end(JSON.stringify({ sub: "user-7", name: "Ada Lovelace", git_username: "ada-git" }));
       }
+      if (providerMode === "fullname-only") {
+        return res.end(JSON.stringify({ id: "internal-user-7", email: "ada@example.test", fullName: "Ada Lovelace" }));
+      }
       if (providerMode === "missing-username") {
-        return res.end(JSON.stringify({ id: "internal-user-7", email: "ada@example.test", name: "Ada Lovelace" }));
+        return res.end(JSON.stringify({ id: "internal-user-7", email: "ada@example.test" }));
       }
       return res.end(JSON.stringify({
         sub: "user-7",
@@ -171,6 +174,28 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     assert.equal(currentUser.git_username, "ada-git");
     assert.equal(currentUser.preferred_username, "ada-preferred");
     assert.equal(currentUser.name, "Ada Lovelace");
+  });
+
+  await t.test("callback falls back to the OAuth full name when no OAuth username exists", async () => {
+    providerMode = "fullname-only";
+    const authorizeUrl = await startLogin();
+    const response = await callback(authorizeUrl, "fullname-code");
+    assert.equal(response.status, 302);
+
+    const cookie = response.headers.get("set-cookie").split(";")[0];
+    const verify = await fetch(`${campusBase}/auth/verify`, { redirect: "manual", headers: { cookie } });
+    assert.equal(verify.status, 200);
+    assert.equal(verify.headers.get("x-user-id"), "internal-user-7");
+    assert.equal(verify.headers.get("x-user-email"), "ada@example.test");
+    assert.equal(verify.headers.get("x-user-name"), "Ada_Lovelace");
+    assert.equal(verify.headers.get("x-user-username"), "Ada_Lovelace");
+
+    const currentUser = await fetch(`${campusBase}/api/current-user`, { headers: { cookie } }).then((res) => res.json());
+    assert.equal(currentUser.username, "Ada_Lovelace");
+    assert.equal(currentUser.preferred_username, "Ada_Lovelace");
+    assert.equal(currentUser.name, "Ada Lovelace");
+
+    providerMode = "success";
   });
 
   await t.test("callback rejects PKCE state created under a changed OAuth config", async () => {
