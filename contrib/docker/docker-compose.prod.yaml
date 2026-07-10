@@ -188,7 +188,7 @@ services:
       # 🔐 AUTH MIDDLEWARE
       - traefik.http.middlewares.auth-guard.forwardauth.address=http://oauth-guard:3002/auth/verify
       - traefik.http.middlewares.auth-guard.forwardauth.trustForwardHeader=true
-      - traefik.http.middlewares.auth-guard.forwardauth.authResponseHeaders=X-User-ID,X-User-Email,X-User-Name,X-User-Photo
+      - traefik.http.middlewares.auth-guard.forwardauth.authResponseHeaders=X-User-ID,X-User-Email,X-User-Name,X-User-Username,X-User-Git-Username,X-User-Cursus-ID,X-User-Cursus-Session-ID,X-User-Cursus-Role,X-User-Photo
 
       # 🌐 MAIN APP (LOW PRIORITY)
       - traefik.http.routers.play.rule=Host(`${DOMAIN:-play.1122.ae}`) && PathPrefix(`/`)

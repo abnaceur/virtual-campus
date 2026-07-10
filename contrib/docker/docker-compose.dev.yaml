@@ -109,7 +109,7 @@ services:
       - traefik.enable=true
       - traefik.http.middlewares.auth-guard.forwardauth.address=http://oauth-guard:3002/auth/verify
       - traefik.http.middlewares.auth-guard.forwardauth.trustForwardHeader=true
-      - traefik.http.middlewares.auth-guard.forwardauth.authResponseHeaders=X-User-ID,X-User-Email,X-User-Name,X-User-Photo
+      - traefik.http.middlewares.auth-guard.forwardauth.authResponseHeaders=X-User-ID,X-User-Email,X-User-Name,X-User-Username,X-User-Git-Username,X-User-Cursus-ID,X-User-Cursus-Session-ID,X-User-Cursus-Role,X-User-Photo
       - traefik.http.routers.oauth.rule=Host(`${DOMAIN:-play.1122.localhost}`) && (PathPrefix(`/auth`) || PathPrefix(`/oauth`) || PathPrefix(`/logout`) || PathPrefix(`/error`) || PathPrefix(`/public`))
       - traefik.http.routers.oauth.entrypoints=websecure
       - traefik.http.routers.oauth.tls=true

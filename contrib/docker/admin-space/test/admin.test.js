@@ -199,3 +199,42 @@ test("analytics settings page saves persisted values and shows export block", as
     assert.match(updatedHtml, /Restart play after applying the environment export/);
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
+
+test("map resolver redirects users to their assigned cursus-session map", async () => {
+  process.env.ADMIN_API_TOKEN = "admin-api-test-token";
+  process.env.PLAY_PUBLIC_URL = "https://play.1122.localhost";
+  db.prepare("DELETE FROM campus_map_cursus_sessions").run();
+  db.prepare("DELETE FROM gateway_cursus_session_cache").run();
+  db.prepare("DELETE FROM maps").run();
+  const defaultMap = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, status, is_default)
+    VALUES ('Default', 'default', 'https://maps.example/default.tmj', '/_/global/maps.example/default.tmj', 'remote_map_url', 'https://maps.example/default.tmj', 'active', 1)`).run().lastInsertRowid;
+  const sessionMap = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, status, is_default)
+    VALUES ('Sahara', 'sahara', 'https://maps.example/sahara.tmj', '/~/sahara-july-2026/main.wam', 'remote_map_url', 'https://maps.example/sahara.tmj', 'active', 0)`).run().lastInsertRowid;
+  db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id, gateway_cursus_id, gateway_cursus_session_id, gateway_cursus_name, gateway_cursus_session_name)
+    VALUES (?, 1, 12, 'Sahara', 'Sahara July 2026')`).run(sessionMap);
+  assert.ok(defaultMap);
+  const app = require("../server");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const root = await fetch(`${base}/api/map?playUri=${encodeURIComponent("https://play.1122.localhost/")}&primary_cursus_session_id=12`, {
+      headers: { authorization: "Bearer admin-api-test-token" }
+    });
+    assert.equal(root.status, 200);
+    assert.deepEqual(await root.json(), { redirectUrl: "https://play.1122.localhost/~/sahara-july-2026/main.wam" });
+
+    const map = await fetch(`${base}/api/map?playUri=${encodeURIComponent("https://play.1122.localhost/~/sahara-july-2026/main.wam")}&primary_cursus_session_id=12`, {
+      headers: { authorization: "Bearer admin-api-test-token" }
+    });
+    const payload = await map.json();
+    assert.equal(payload.mapUrl, "https://maps.example/sahara.tmj");
+    assert.equal(payload.group, "cursus-session-12");
+    assert.equal(payload.metadata.cursus_session_id, 12);
+
+    const fallback = await fetch(`${base}/api/map?playUri=${encodeURIComponent("https://play.1122.localhost/")}`, {
+      headers: { authorization: "Bearer admin-api-test-token" }
+    });
+    assert.deepEqual(await fallback.json(), { redirectUrl: "https://play.1122.localhost/_/global/maps.example/default.tmj" });
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});

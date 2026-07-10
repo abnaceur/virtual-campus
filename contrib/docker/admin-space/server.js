@@ -4,7 +4,7 @@ const helmet = require("helmet");
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const path = require("path");
-const { db, encrypt, audit, getOAuthConfig, exportOAuthConfig } = require("./db");
+const { db, encrypt, decrypt, audit, getOAuthConfig, exportOAuthConfig } = require("./db");
 
 require("./seeders/001-default-admin")(db);
 require("./seeders/002-default-settings")(db, encrypt);
@@ -219,13 +219,105 @@ function upsertSettingValue(key, value, type = "string", category = "general", i
       .run(key, storedValue, type, category, isSecret ? 1 : 0);
   }
 }
+function getSecretSetting(key) {
+  const row = db.prepare("SELECT value, is_secret FROM settings WHERE key = ?").get(key);
+  if (!row) return "";
+  return row.is_secret ? decrypt(row.value) : row.value;
+}
+function gatewayConfig() {
+  const gateway_base_url = getSettingValue("GATEWAY_BASE_URL", "");
+  return {
+    gateway_base_url,
+    token_url: getSettingValue("GATEWAY_TOKEN_URL", gateway_base_url ? `${gateway_base_url.replace(/\/$/, "")}/v1/oauth/token` : ""),
+    client_id: getSettingValue("GATEWAY_CLIENT_ID", ""),
+    client_secret: getSecretSetting("GATEWAY_CLIENT_SECRET"),
+    token_endpoint_auth_method: getSettingValue("GATEWAY_TOKEN_AUTH_METHOD", "client_secret_post"),
+    scopes: getSettingValue("GATEWAY_SCOPES", "campus cursus"),
+    status: getSettingValue("GATEWAY_STATUS", "disabled")
+  };
+}
+let gatewayTokenCache = null;
+async function getGatewayServiceToken() {
+  const config = gatewayConfig();
+  if (config.status !== "enabled") throw new Error("Gateway integration is disabled");
+  if (!config.token_url || !config.client_id || !config.client_secret) throw new Error("Gateway integration is not configured");
+  if (gatewayTokenCache && gatewayTokenCache.expiresAt > Date.now() + 60_000) return gatewayTokenCache.accessToken;
+  const body = new URLSearchParams({ grant_type: "client_credentials", scope: config.scopes });
+  const headers = { accept: "application/json", "content-type": "application/x-www-form-urlencoded" };
+  if (config.token_endpoint_auth_method === "client_secret_basic") {
+    headers.authorization = `Basic ${Buffer.from(`${config.client_id}:${config.client_secret}`).toString("base64")}`;
+    body.set("client_id", config.client_id);
+  } else {
+    body.set("client_id", config.client_id);
+    body.set("client_secret", config.client_secret);
+  }
+  const response = await fetch(config.token_url, { method: "POST", headers, body });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) throw new Error(data.error_description || data.message || `Gateway token request failed with ${response.status}`);
+  gatewayTokenCache = { accessToken: data.access_token, expiresAt: Date.now() + Number(data.expires_in || 900) * 1000 };
+  return gatewayTokenCache.accessToken;
+}
+async function gatewayGet(pathname) {
+  const config = gatewayConfig();
+  const token = await getGatewayServiceToken();
+  const base = config.gateway_base_url.replace(/\/$/, "");
+  const response = await fetch(`${base}${pathname}`, { headers: { accept: "application/json", authorization: `Bearer ${token}` } });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message || data.error || `Gateway request failed with ${response.status}`);
+  return data;
+}
+function validatePlayPath(value) {
+  const playPath = String(value || "").trim();
+  if (!playPath.startsWith("/~/") && !playPath.startsWith("/_/") && !playPath.startsWith("/@/")) throw new Error("play_path must start with /~/, /_/, or /@/");
+  return playPath;
+}
+function publicPlayUrl(pathname) {
+  if (/^https?:\/\//.test(pathname)) return pathname;
+  const domain = getSettingValue("PLAY_PUBLIC_URL", process.env.PLAY_PUBLIC_URL || "https://play.1122.localhost").replace(/\/$/, "");
+  return `${domain}${pathname.startsWith("/") ? pathname : `/${pathname}`}`;
+}
+function mapPayload(map, assignment = null) {
+  const metadata = map.metadata_json ? JSON.parse(map.metadata_json) : {};
+  if (assignment) {
+    metadata.cursus_id = assignment.gateway_cursus_id;
+    metadata.cursus_session_id = assignment.gateway_cursus_session_id;
+    metadata.campus_map_id = map.id;
+  }
+  return {
+    mapUrl: map.map_url || map.url || null,
+    wamUrl: map.wam_url || null,
+    authenticationMandatory: Boolean(map.authentication_mandatory),
+    group: assignment ? `cursus-session-${assignment.gateway_cursus_session_id}` : undefined,
+    roomName: assignment?.gateway_cursus_session_name || map.name,
+    metadata
+  };
+}
+function findDefaultMap() {
+  return db.prepare("SELECT * FROM maps WHERE is_default=1 AND status='active' AND deleted_at IS NULL ORDER BY priority ASC, id ASC LIMIT 1").get()
+    || db.prepare("SELECT * FROM maps WHERE status='active' AND deleted_at IS NULL ORDER BY priority ASC, id ASC LIMIT 1").get();
+}
+function resolveMapForSession(sessionId) {
+  if (!sessionId) return { map: findDefaultMap(), assignment: null };
+  const row = db.prepare(`SELECT m.*, a.id assignment_id, a.gateway_cursus_id, a.gateway_cursus_session_id, a.gateway_cursus_name, a.gateway_cursus_session_name
+    FROM campus_map_cursus_sessions a JOIN maps m ON m.id = a.campus_map_id
+    WHERE a.gateway_cursus_session_id=? AND a.status='active' AND a.deleted_at IS NULL AND m.status='active' AND m.deleted_at IS NULL
+    ORDER BY a.priority ASC, m.priority ASC LIMIT 1`).get(Number(sessionId));
+  if (row) return { map: row, assignment: row };
+  return { map: findDefaultMap(), assignment: null };
+}
+function requireAdminApiToken(req, res, next) {
+  const expected = process.env.VC_ADMIN_API_TOKEN || process.env.ADMIN_API_TOKEN;
+  if (!expected) return next();
+  const provided = String(req.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  return provided === expected ? next() : res.sendStatus(403);
+}
 function navLink(req, href, label, icon) { return `<a class="nav-link${req.path === href ? " active" : ""}" href="${href}"><span>${icon}</span>${label}</a>`; }
 function page(req, title, content) {
   const admin = req.admin;
   const flash = takeFlash(req);
   const navigation = admin ? `<aside class="sidebar">
     <a href="/" class="brand"><img src="/public/1122-logo.png" alt="1122"><span>1122 Virtual Campus<small>Admin Space</small></span></a>
-    <nav>${navLink(req, "/", "Dashboard", "◫")}${navLink(req, "/admin/dashboard", "Insights", "▣")}${navLink(req, "/admin/live", "Live campus", "●")}${navLink(req, "/admin/users", "Users", "◎")}${navLink(req, "/admin/tags", "Tags", "#")}${navLink(req, "/admin/attendance", "Attendance", "◷")}${navLink(req, "/admin/interactions", "Interactions", "⇄")}${navLink(req, "/admin/reports", "Reports", "▤")}${navLink(req, "/admin/audit", "Audit", "≡")}${navLink(req, "/campus-users", "Campus users", "◎")}${navLink(req, "/admin-users", "Admin users", "♙")}${navLink(req, "/maps", "Maps", "◇")}${navLink(req, "/oauth", "Intranet OAuth", "↗")}${navLink(req, "/admin/settings", "Analytics settings", "⚙")}${navLink(req, "/audit-logs", "Local audit", "⋯")}</nav>
+    <nav>${navLink(req, "/", "Dashboard", "◫")}${navLink(req, "/admin/dashboard", "Insights", "▣")}${navLink(req, "/admin/live", "Live campus", "●")}${navLink(req, "/admin/users", "Users", "◎")}${navLink(req, "/admin/tags", "Tags", "#")}${navLink(req, "/admin/attendance", "Attendance", "◷")}${navLink(req, "/admin/interactions", "Interactions", "⇄")}${navLink(req, "/admin/reports", "Reports", "▤")}${navLink(req, "/admin/audit", "Audit", "≡")}${navLink(req, "/campus-users", "Campus users", "◎")}${navLink(req, "/admin-users", "Admin users", "♙")}${navLink(req, "/maps", "Maps", "◇")}${navLink(req, "/gateway", "1122 Gateway", "↗")}${navLink(req, "/oauth", "Intranet OAuth", "↗")}${navLink(req, "/admin/settings", "Analytics settings", "⚙")}${navLink(req, "/audit-logs", "Local audit", "⋯")}</nav>
     <div class="sidebar-user"><strong>${h(admin.full_name)}</strong><small>${h(admin.role)}</small><form method="post" action="/logout">${csrf(req)}<button class="link-button">Log out</button></form></div>
   </aside>` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)} · 1122 Virtual Campus Admin</title><meta name="description" content="1122 Virtual Campus Admin"><link rel="icon" href="/public/favicon.png"><link rel="stylesheet" href="/public/admin.css"></head><body class="${admin ? "admin-shell" : "login-shell"}">${navigation}<main class="${admin ? "main" : "login-main"}">${admin ? `<header class="topbar"><div><p class="eyebrow">1122 ADMIN SPACE</p><h1>${h(title)}</h1></div><a class="visit" href="${h(process.env.CAMPUS_URL || "https://play.1122.localhost")}" target="_blank" rel="noreferrer">Open campus ↗</a></header>` : ""}${flash ? `<div class="flash ${h(flash.type)}">${h(flash.message)}</div>` : ""}${content}</main></body></html>`;
@@ -275,7 +367,7 @@ app.post("/change-password", requireAuth, verifyCsrf, (req, res) => {
   audit(req.admin.id, "CHANGE_PASSWORD", "admin_user", req.admin.id); flash(req, "success", "Password updated."); res.redirect("/");
 });
 
-app.use((req, res, next) => req.path.startsWith("/internal/") ? next() : requireAuth(req, res, next));
+app.use((req, res, next) => (req.path.startsWith("/internal/") || req.path.startsWith("/api/")) ? next() : requireAuth(req, res, next));
 
 app.get("/", (req, res) => {
   const counts = {
@@ -854,27 +946,200 @@ app.post("/admin-users/:id", requireRoles("CAMPUS_ADMIN"), verifyCsrf, (req, res
 
 app.get("/maps", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), (req, res) => {
   const maps = db.prepare("SELECT * FROM maps ORDER BY is_default DESC, name").all();
-  res.send(page(req, "Map management", `<section class="grid admin-grid"><article class="card"><h2>Campus maps</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>URL</th><th>Default</th><th>Status</th><th></th></tr></thead><tbody>${maps.map((map) => `<tr><td><strong>${h(map.name)}</strong><small>${h(map.description || "")}</small></td><td><code>${h(map.url)}</code></td><td>${map.is_default ? "Yes" : "—"}</td><td>${badge(map.status)}</td><td><a href="/maps/${map.id}">Edit</a></td></tr>`).join("") || `<tr><td colspan="5" class="empty">No maps configured.</td></tr>`}</tbody></table></div><p class="muted">Map storage health: <a href="${h(process.env.MAP_STORAGE_HEALTH_URL || "https://map-storage.1122.localhost")}" target="_blank">check endpoint ↗</a></p></article><article class="card"><h2>Add map</h2><form method="post" action="/maps" class="stack">${csrf(req)}<label>Name<input name="name" required></label><label>Map URL<input type="url" name="url" required></label><label>Description<textarea name="description"></textarea></label><label class="check"><input type="checkbox" name="is_default"> Default start room</label><button class="primary">Add map</button></form></article></section>`));
+  res.send(page(req, "Map management", `<section class="grid admin-grid"><article class="card"><h2>Campus maps</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Play path</th><th>Default</th><th>Status</th><th></th></tr></thead><tbody>${maps.map((map) => `<tr><td><strong>${h(map.name)}</strong><small>${h(map.description || "")}</small></td><td><code>${h(map.play_path || map.url)}</code></td><td>${map.is_default ? "Yes" : "—"}</td><td>${badge(map.status)}</td><td><a href="/maps/${map.id}">Edit</a></td></tr>`).join("") || `<tr><td colspan="5" class="empty">No maps configured.</td></tr>`}</tbody></table></div></article><article class="card"><h2>Add map</h2><form method="post" action="/maps" class="stack">${csrf(req)}<label>Name<input name="name" required></label><label>Slug<input name="slug" placeholder="sahara-main"></label><label>Play path<input name="play_path" placeholder="/~/sahara-july-2026/main.wam" required></label><label>Map type<select name="map_type"><option value="remote_map_url">remote_map_url</option><option value="tmj">tmj</option><option value="wam">wam</option><option value="room_redirect">room_redirect</option></select></label><label>Map URL<input name="map_url" placeholder="https://maps.1122.ae/sahara/main.tmj"></label><label>WAM URL<input name="wam_url" placeholder="https://maps.1122.ae/sahara/main.wam"></label><label>Description<textarea name="description"></textarea></label><label class="check"><input type="checkbox" name="authentication_mandatory" checked> Authentication mandatory</label><label class="check"><input type="checkbox" name="is_default"> Default start room</label><button class="primary">Add map</button></form></article></section>`));
 });
 app.post("/maps", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), verifyCsrf, (req, res) => {
-  const transaction = db.transaction(() => {
-    if (req.body.is_default) db.prepare("UPDATE maps SET is_default = 0").run();
-    const result = db.prepare("INSERT INTO maps (name, url, description, is_default, status) VALUES (?, ?, ?, ?, 'active')").run(req.body.name, req.body.url, req.body.description, req.body.is_default ? 1 : 0);
-    if (req.body.is_default) db.prepare("INSERT INTO settings (key, value, type, category) VALUES ('START_ROOM_URL', ?, 'string', 'maps') ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP").run(req.body.url);
-    return result.lastInsertRowid;
-  });
-  const id = transaction(); audit(req.admin.id, "CREATE", "map", id); flash(req, "success", "Map added."); res.redirect("/maps");
+  try {
+    const playPath = validatePlayPath(req.body.play_path);
+    const slug = String(req.body.slug || req.body.name).trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const mapType = ["wam", "tmj", "remote_map_url", "room_redirect"].includes(req.body.map_type) ? req.body.map_type : "remote_map_url";
+    if ((mapType === "remote_map_url" || mapType === "tmj") && !req.body.map_url) throw new Error("Map URL is required for this map type");
+    if (mapType === "wam" && !req.body.wam_url) throw new Error("WAM URL is required for WAM maps");
+    const transaction = db.transaction(() => {
+      if (req.body.is_default) db.prepare("UPDATE maps SET is_default = 0").run();
+      const result = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, wam_url, description, authentication_mandatory, is_default, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`).run(req.body.name, slug, req.body.map_url || req.body.wam_url || playPath, playPath, mapType, req.body.map_url || null, req.body.wam_url || null, req.body.description, req.body.authentication_mandatory ? 1 : 0, req.body.is_default ? 1 : 0);
+      if (req.body.is_default) db.prepare("INSERT INTO settings (key, value, type, category) VALUES ('START_ROOM_URL', ?, 'string', 'maps') ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP").run(playPath);
+      return result.lastInsertRowid;
+    });
+    const id = transaction(); audit(req.admin.id, "CREATE", "map", id); flash(req, "success", "Map added.");
+  } catch (error) { flash(req, "error", error.message || "Unable to add map."); }
+  res.redirect("/maps");
 });
 app.get("/maps/:id", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), (req, res) => {
   const map = db.prepare("SELECT * FROM maps WHERE id = ?").get(req.params.id); if (!map) return res.status(404).send("Map not found");
-  res.send(page(req, "Edit map", `<section class="card narrow"><form method="post" action="/maps/${map.id}" class="stack">${csrf(req)}<label>Name<input name="name" value="${h(map.name)}" required></label><label>Map URL<input type="url" name="url" value="${h(map.url)}" required></label><label>Description<textarea name="description">${h(map.description || "")}</textarea></label><label>Status<select name="status"><option${selected(map.status, "active")}>active</option><option${selected(map.status, "inactive")}>inactive</option></select></label><label class="check"><input type="checkbox" name="is_default"${checked(map.is_default)}> Default start room</label><button class="primary">Save map</button></form></section>`));
+  const assignments = db.prepare("SELECT * FROM campus_map_cursus_sessions WHERE campus_map_id=? AND deleted_at IS NULL ORDER BY status, gateway_cursus_session_name").all(map.id);
+  const sessions = db.prepare("SELECT * FROM gateway_cursus_session_cache WHERE status IN ('active','planned') ORDER BY cursus_name, cursus_session_name").all();
+  res.send(page(req, "Edit map", `<section class="grid two"><article class="card"><form method="post" action="/maps/${map.id}" class="stack">${csrf(req)}<label>Name<input name="name" value="${h(map.name)}" required></label><label>Slug<input name="slug" value="${h(map.slug || "")}" required></label><label>Play path<input name="play_path" value="${h(map.play_path || map.url)}" required></label><label>Map type<select name="map_type">${["remote_map_url","tmj","wam","room_redirect"].map((type) => `<option value="${type}"${selected(map.map_type, type)}>${type}</option>`).join("")}</select></label><label>Map URL<input name="map_url" value="${h(map.map_url || map.url || "")}"></label><label>WAM URL<input name="wam_url" value="${h(map.wam_url || "")}"></label><label>Description<textarea name="description">${h(map.description || "")}</textarea></label><label>Status<select name="status">${["draft","active","archived","inactive"].map((status) => `<option${selected(map.status, status)}>${status}</option>`).join("")}</select></label><label class="check"><input type="checkbox" name="authentication_mandatory"${checked(map.authentication_mandatory)}> Authentication mandatory</label><label class="check"><input type="checkbox" name="is_default"${checked(map.is_default)}> Default start room</label><button class="primary">Save map</button></form></article><article class="card"><h2>Assigned cursus sessions</h2><div class="table-wrap"><table><thead><tr><th>Session</th><th>Status</th><th></th></tr></thead><tbody>${assignments.map((item) => `<tr><td><strong>${h(item.gateway_cursus_session_name)}</strong><small>${h(item.gateway_cursus_name)}</small></td><td>${badge(item.status)}</td><td><form method="post" action="/maps/${map.id}/cursus-sessions/${item.id}/delete">${csrf(req)}<button class="link-button">Remove</button></form></td></tr>`).join("") || `<tr><td colspan="3" class="empty">No sessions assigned.</td></tr>`}</tbody></table></div><form method="post" action="/maps/${map.id}/cursus-sessions" class="stack">${csrf(req)}<label>Add session<select name="gateway_cursus_session_id" required><option value="">Select synced session</option>${sessions.map((session) => `<option value="${session.gateway_cursus_session_id}">${h(session.cursus_name)} · ${h(session.cursus_session_name)}</option>`).join("")}</select></label><button class="primary">Assign session</button></form><p class="muted">Use 1122 Gateway → Sync cursus sessions before assigning sessions.</p></article></section>`));
 });
 app.post("/maps/:id", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), verifyCsrf, (req, res) => {
-  const transaction = db.transaction(() => {
-    if (req.body.is_default) db.prepare("UPDATE maps SET is_default = 0").run();
-    db.prepare("UPDATE maps SET name=?, url=?, description=?, is_default=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?").run(req.body.name, req.body.url, req.body.description, req.body.is_default ? 1 : 0, req.body.status, req.params.id);
-    if (req.body.is_default) db.prepare("INSERT INTO settings (key, value, type, category) VALUES ('START_ROOM_URL', ?, 'string', 'maps') ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP").run(req.body.url);
-  }); transaction(); audit(req.admin.id, "UPDATE", "map", req.params.id); flash(req, "success", "Map updated."); res.redirect("/maps");
+  try {
+    const playPath = validatePlayPath(req.body.play_path);
+    const mapType = ["wam", "tmj", "remote_map_url", "room_redirect"].includes(req.body.map_type) ? req.body.map_type : "remote_map_url";
+    const transaction = db.transaction(() => {
+      if (req.body.is_default) db.prepare("UPDATE maps SET is_default = 0").run();
+      db.prepare(`UPDATE maps SET name=?, slug=?, url=?, play_path=?, map_type=?, map_url=?, wam_url=?, description=?, authentication_mandatory=?, is_default=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`)
+        .run(req.body.name, req.body.slug, req.body.map_url || req.body.wam_url || playPath, playPath, mapType, req.body.map_url || null, req.body.wam_url || null, req.body.description, req.body.authentication_mandatory ? 1 : 0, req.body.is_default ? 1 : 0, req.body.status, req.params.id);
+      if (req.body.is_default) db.prepare("INSERT INTO settings (key, value, type, category) VALUES ('START_ROOM_URL', ?, 'string', 'maps') ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP").run(playPath);
+    });
+    transaction(); audit(req.admin.id, "UPDATE", "map", req.params.id); flash(req, "success", "Map updated.");
+  } catch (error) { flash(req, "error", error.message || "Unable to update map."); }
+  res.redirect(`/maps/${req.params.id}`);
+});
+
+app.post("/maps/:id/cursus-sessions", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), verifyCsrf, (req, res) => {
+  try {
+    const map = db.prepare("SELECT id,status FROM maps WHERE id=?").get(req.params.id);
+    if (!map || map.status !== "active") throw new Error("Only active maps can be assigned to sessions.");
+    const session = db.prepare("SELECT * FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=?").get(req.body.gateway_cursus_session_id);
+    if (!session) throw new Error("Sync this cursus session from Gateway before assigning it.");
+    db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id,gateway_cursus_id,gateway_cursus_session_id,gateway_cursus_name,gateway_cursus_session_name,status,created_by_user_id,updated_by_user_id)
+      VALUES (?,?,?,?,?,'active',?,?)`).run(map.id, session.gateway_cursus_id, session.gateway_cursus_session_id, session.cursus_name, session.cursus_session_name, req.admin.id, req.admin.id);
+    audit(req.admin.id, "ASSIGN", "map_cursus_session", `${map.id}:${session.gateway_cursus_session_id}`);
+    flash(req, "success", "Cursus session assigned.");
+  } catch (error) { flash(req, "error", error.code === "SQLITE_CONSTRAINT_UNIQUE" ? "That cursus session already has an active map." : error.message); }
+  res.redirect(`/maps/${req.params.id}`);
+});
+app.post("/maps/:id/cursus-sessions/:assignmentId/delete", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), verifyCsrf, (req, res) => {
+  db.prepare("UPDATE campus_map_cursus_sessions SET status='archived', deleted_at=CURRENT_TIMESTAMP, updated_by_user_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND campus_map_id=?").run(req.admin.id, req.params.assignmentId, req.params.id);
+  audit(req.admin.id, "UNASSIGN", "map_cursus_session", req.params.assignmentId);
+  flash(req, "success", "Cursus session assignment removed.");
+  res.redirect(`/maps/${req.params.id}`);
+});
+
+app.get("/gateway", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER", "MAP_MANAGER"), (req, res) => {
+  const config = gatewayConfig();
+  const rows = db.prepare("SELECT * FROM gateway_cursus_session_cache ORDER BY synced_at DESC, cursus_name, cursus_session_name LIMIT 100").all();
+  res.send(page(req, "1122 Gateway", `<section class="grid two"><article class="card"><h2>Gateway integration</h2><form method="post" action="/gateway" class="stack">${csrf(req)}<label>Status<select name="status"><option value="enabled"${selected(config.status, "enabled")}>enabled</option><option value="disabled"${selected(config.status, "disabled")}>disabled</option></select></label><label>Gateway Base URL<input name="gateway_base_url" value="${h(config.gateway_base_url)}" placeholder="https://api.1122.ae"></label><label>OAuth Token URL<input name="token_url" value="${h(config.token_url)}"></label><label>OAuth Client ID<input name="client_id" value="${h(config.client_id)}"></label><label>OAuth Client Secret<input type="password" name="client_secret" placeholder="${config.client_secret ? "Stored — leave blank to keep" : "Required when enabled"}"></label><label>Token auth method<select name="token_endpoint_auth_method"><option value="client_secret_post"${selected(config.token_endpoint_auth_method, "client_secret_post")}>client_secret_post</option><option value="client_secret_basic"${selected(config.token_endpoint_auth_method, "client_secret_basic")}>client_secret_basic</option></select></label><label>Scopes<input name="scopes" value="${h(config.scopes)}"></label><button class="primary">Save configuration</button></form><form method="post" action="/gateway/test">${csrf(req)}<button>Test connection</button></form><form method="post" action="/gateway/sync">${csrf(req)}<button>Sync cursus sessions</button></form></article><article class="card"><h2>Cached cursus sessions</h2><div class="table-wrap"><table><thead><tr><th>Cursus</th><th>Session</th><th>Status</th><th>Synced</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${h(row.cursus_name)}</td><td>${h(row.cursus_session_name)}</td><td>${badge(row.status)}</td><td>${h(row.synced_at)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">No sessions synced yet.</td></tr>`}</tbody></table></div></article></section>`));
+});
+app.post("/gateway", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER"), verifyCsrf, (req, res) => {
+  upsertSettingValue("GATEWAY_STATUS", req.body.status === "enabled" ? "enabled" : "disabled", "string", "integrations");
+  upsertSettingValue("GATEWAY_BASE_URL", String(req.body.gateway_base_url || "").replace(/\/$/, ""), "url", "integrations");
+  upsertSettingValue("GATEWAY_TOKEN_URL", req.body.token_url, "url", "integrations");
+  upsertSettingValue("GATEWAY_CLIENT_ID", req.body.client_id, "string", "integrations");
+  upsertSettingValue("GATEWAY_CLIENT_SECRET", req.body.client_secret, "string", "integrations", true);
+  upsertSettingValue("GATEWAY_TOKEN_AUTH_METHOD", ["client_secret_post", "client_secret_basic"].includes(req.body.token_endpoint_auth_method) ? req.body.token_endpoint_auth_method : "client_secret_post", "string", "integrations");
+  upsertSettingValue("GATEWAY_SCOPES", req.body.scopes || "campus cursus", "string", "integrations");
+  gatewayTokenCache = null;
+  audit(req.admin.id, "UPDATE", "gateway_integration", "1122");
+  flash(req, "success", "Gateway integration saved.");
+  res.redirect("/gateway");
+});
+app.post("/gateway/test", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER", "MAP_MANAGER"), verifyCsrf, async (req, res) => {
+  try {
+    await getGatewayServiceToken();
+    upsertSettingValue("GATEWAY_LAST_TEST_STATUS", "success", "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_TEST_MESSAGE", "Connection succeeded", "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_TESTED_AT", new Date().toISOString(), "string", "integrations");
+    flash(req, "success", "Gateway connection succeeded.");
+  } catch (error) {
+    upsertSettingValue("GATEWAY_LAST_TEST_STATUS", "failed", "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_TEST_MESSAGE", error.message, "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_TESTED_AT", new Date().toISOString(), "string", "integrations");
+    flash(req, "error", `Gateway connection failed: ${error.message}`);
+  }
+  res.redirect("/gateway");
+});
+app.post("/gateway/sync", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER", "MAP_MANAGER"), verifyCsrf, async (req, res) => {
+  try {
+    const data = await gatewayGet("/v1/integrations/virtual-campus/cursus-sessions?status=active");
+    const upsert = db.prepare(`INSERT INTO gateway_cursus_session_cache (gateway_cursus_id,gateway_cursus_session_id,cursus_name,cursus_session_name,cursus_session_slug,status,start_at,end_at,synced_at)
+      VALUES (?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+      ON CONFLICT(gateway_cursus_session_id) DO UPDATE SET gateway_cursus_id=excluded.gateway_cursus_id,cursus_name=excluded.cursus_name,cursus_session_name=excluded.cursus_session_name,cursus_session_slug=excluded.cursus_session_slug,status=excluded.status,start_at=excluded.start_at,end_at=excluded.end_at,synced_at=CURRENT_TIMESTAMP`);
+    const transaction = db.transaction(() => (data.sessions || []).forEach((item) => upsert.run(item.cursus_id, item.cursus_session_id, item.cursus_name, item.cursus_session_name, item.cursus_session_slug, item.status, item.start_at, item.end_at)));
+    transaction();
+    audit(req.admin.id, "SYNC", "gateway_cursus_sessions", "active", { count: (data.sessions || []).length });
+    flash(req, "success", `Synced ${(data.sessions || []).length} active cursus sessions.`);
+  } catch (error) { flash(req, "error", `Gateway sync failed: ${error.message}`); }
+  res.redirect("/gateway");
+});
+
+app.get("/api/map", requireAdminApiToken, async (req, res) => {
+  let sessionId = req.query.primary_cursus_session_id || req.get("x-user-cursus-session-id") || "";
+  if (!sessionId && req.query.accessToken) {
+    try {
+      const config = gatewayConfig();
+      if (config.gateway_base_url) {
+        const response = await fetch(`${config.gateway_base_url.replace(/\/$/, "")}/v1/oauth/userinfo`, {
+          headers: { accept: "application/json", authorization: `Bearer ${req.query.accessToken}` }
+        });
+        const userinfo = await response.json().catch(() => ({}));
+        if (response.ok) sessionId = userinfo.primary_cursus_session_id || "";
+      }
+    } catch {}
+  }
+  const expected = resolveMapForSession(sessionId);
+  if (!expected.map) return res.json({ redirectUrl: getSettingValue("START_ROOM_URL", "/_/global/maps.1122.ae/starter/map.json") });
+  const requestedPath = (() => { try { return new URL(String(req.query.playUri || ""), "https://play.1122.localhost").pathname; } catch { return ""; } })();
+  if (requestedPath === "/" || (requestedPath && requestedPath !== expected.map.play_path)) {
+    return res.json({ redirectUrl: publicPlayUrl(expected.map.play_path) });
+  }
+  return res.json(mapPayload(expected.map, expected.assignment));
+});
+
+app.get("/api/admin/maps", requireAdminApiToken, (req, res) => res.json({ maps: db.prepare("SELECT * FROM maps WHERE deleted_at IS NULL ORDER BY is_default DESC, priority ASC, name").all() }));
+app.post("/api/admin/maps", requireAdminApiToken, (req, res) => {
+  try {
+    const body = req.body || {};
+    const playPath = validatePlayPath(body.play_path);
+    const result = db.prepare(`INSERT INTO maps (name,slug,url,play_path,map_type,map_url,wam_url,status,authentication_mandatory,is_default,priority,description,metadata_json)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(body.name, body.slug, body.map_url || body.wam_url || playPath, playPath, body.map_type || "remote_map_url", body.map_url || null, body.wam_url || null, body.status || "draft", body.authentication_mandatory === false ? 0 : 1, body.is_default ? 1 : 0, body.priority || 100, body.description || null, body.metadata_json ? JSON.stringify(body.metadata_json) : null);
+    res.status(201).json(db.prepare("SELECT * FROM maps WHERE id=?").get(result.lastInsertRowid));
+  } catch (error) { res.status(400).json({ error: error.message }); }
+});
+app.get("/api/admin/maps/:id", requireAdminApiToken, (req, res) => {
+  const map = db.prepare("SELECT * FROM maps WHERE id=? AND deleted_at IS NULL").get(req.params.id);
+  return map ? res.json(map) : res.sendStatus(404);
+});
+app.patch("/api/admin/maps/:id", requireAdminApiToken, (req, res) => {
+  const current = db.prepare("SELECT * FROM maps WHERE id=? AND deleted_at IS NULL").get(req.params.id);
+  if (!current) return res.sendStatus(404);
+  const body = req.body || {};
+  db.prepare(`UPDATE maps SET name=?,slug=?,url=?,play_path=?,map_type=?,map_url=?,wam_url=?,status=?,authentication_mandatory=?,is_default=?,priority=?,description=?,metadata_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
+    .run(body.name ?? current.name, body.slug ?? current.slug, body.map_url ?? body.wam_url ?? current.url, body.play_path ?? current.play_path, body.map_type ?? current.map_type, body.map_url ?? current.map_url, body.wam_url ?? current.wam_url, body.status ?? current.status, body.authentication_mandatory === undefined ? current.authentication_mandatory : body.authentication_mandatory ? 1 : 0, body.is_default === undefined ? current.is_default : body.is_default ? 1 : 0, body.priority ?? current.priority, body.description ?? current.description, body.metadata_json ? JSON.stringify(body.metadata_json) : current.metadata_json, req.params.id);
+  res.json(db.prepare("SELECT * FROM maps WHERE id=?").get(req.params.id));
+});
+app.delete("/api/admin/maps/:id", requireAdminApiToken, (req, res) => {
+  db.prepare("UPDATE maps SET status='archived', deleted_at=CURRENT_TIMESTAMP WHERE id=?").run(req.params.id);
+  res.sendStatus(204);
+});
+app.get("/api/admin/maps/:id/cursus-sessions", requireAdminApiToken, (req, res) => res.json({ assignments: db.prepare("SELECT * FROM campus_map_cursus_sessions WHERE campus_map_id=? AND deleted_at IS NULL").all(req.params.id) }));
+app.post("/api/admin/maps/:id/cursus-sessions", requireAdminApiToken, (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id,gateway_cursus_id,gateway_cursus_session_id,gateway_cursus_name,gateway_cursus_session_name,status,priority)
+      VALUES (?,?,?,?,?,'active',?)`).run(req.params.id, body.gateway_cursus_id, body.gateway_cursus_session_id, body.gateway_cursus_name || null, body.gateway_cursus_session_name || null, body.priority || 100);
+    res.status(201).json(db.prepare("SELECT * FROM campus_map_cursus_sessions WHERE id=?").get(result.lastInsertRowid));
+  } catch (error) { res.status(400).json({ error: error.code === "SQLITE_CONSTRAINT_UNIQUE" ? "SESSION_ALREADY_ASSIGNED" : error.message }); }
+});
+app.delete("/api/admin/maps/:id/cursus-sessions/:assignmentId", requireAdminApiToken, (req, res) => {
+  db.prepare("UPDATE campus_map_cursus_sessions SET status='archived', deleted_at=CURRENT_TIMESTAMP WHERE id=? AND campus_map_id=?").run(req.params.assignmentId, req.params.id);
+  res.sendStatus(204);
+});
+app.get("/api/admin/gateway/test", requireAdminApiToken, async (_req, res) => {
+  try { await getGatewayServiceToken(); res.json({ status: "success" }); } catch (error) { res.status(502).json({ status: "failed", error: error.message }); }
+});
+app.get("/api/admin/gateway/cursus-sessions", requireAdminApiToken, (req, res) => {
+  const status = req.query.status || "active";
+  res.json({ sessions: db.prepare("SELECT * FROM gateway_cursus_session_cache WHERE status=? ORDER BY cursus_name,cursus_session_name").all(status) });
+});
+app.patch("/api/admin/gateway/config", requireAdminApiToken, (req, res) => {
+  const keys = {
+    gateway_base_url: "GATEWAY_BASE_URL",
+    token_url: "GATEWAY_TOKEN_URL",
+    client_id: "GATEWAY_CLIENT_ID",
+    client_secret: "GATEWAY_CLIENT_SECRET",
+    token_endpoint_auth_method: "GATEWAY_TOKEN_AUTH_METHOD",
+    scopes: "GATEWAY_SCOPES",
+    status: "GATEWAY_STATUS"
+  };
+  for (const [key, setting] of Object.entries(keys)) {
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, key)) {
+      upsertSettingValue(setting, req.body[key], "string", "integrations", key === "client_secret");
+    }
+  }
+  gatewayTokenCache = null;
+  res.json({ status: "ok" });
 });
 
 app.get("/oauth", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER"), (req, res) => {

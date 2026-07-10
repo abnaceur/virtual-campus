@@ -140,6 +140,9 @@ function normalizeUserProfile(profile) {
     git_username: gitUsername || null,
     preferred_username: preferredUsername || username || null,
     photo,
+    primary_cursus_session_id: raw.primary_cursus_session_id || null,
+    primary_cursus_id: raw.primary_cursus_id || null,
+    cursus: Array.isArray(raw.cursus) ? raw.cursus : [],
     raw
   };
 }
@@ -240,12 +243,18 @@ app.get("/auth/verify", (req, res) => {
   if (req.session.user_status === "blocked" || req.session.user_status === "inactive") return res.status(403).send(brandedPage("Access blocked", `<h1>Campus access unavailable</h1><p class="error">Your 1122 Virtual Campus account is not active. Contact an administrator.</p>`));
   const user = req.session.user_data;
   const username = resolveSessionUsername(user);
+  const primaryCursus = Array.isArray(user.cursus)
+    ? user.cursus.find((item) => String(item.cursus_session_id || "") === String(user.primary_cursus_session_id || "")) || user.cursus[0]
+    : null;
   res.set({
     "X-User-ID": String(user.id || user.sub || user.user_id || ""),
     "X-User-Email": String(user.email || ""),
     "X-User-Name": String(username),
     "X-User-Username": String(username),
     "X-User-Git-Username": String(user.git_username || ""),
+    "X-User-Cursus-ID": String(user.primary_cursus_id || primaryCursus?.cursus_id || ""),
+    "X-User-Cursus-Session-ID": String(user.primary_cursus_session_id || primaryCursus?.cursus_session_id || ""),
+    "X-User-Cursus-Role": String(primaryCursus?.role || ""),
     "X-User-Photo": String(user.picture || user.photo_url || "")
   });
   res.sendStatus(200);
@@ -395,6 +404,9 @@ app.get("/oauth/callback", async (req, res) => {
       username: profile.username,
       preferred_username: profile.preferred_username || profile.username,
       git_username: profile.git_username,
+      primary_cursus_session_id: profile.primary_cursus_session_id,
+      primary_cursus_id: profile.primary_cursus_id,
+      cursus: profile.cursus,
       picture: profile.photo,
       photo_url: profile.photo,
       external_id: profile.externalId,

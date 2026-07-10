@@ -1,6 +1,7 @@
 import fs from "fs";
 import type { Request, Response, Application } from "express";
 import Mustache from "mustache";
+import axios from "axios";
 import { uuid } from "stanza/Utils";
 import * as Sentry from "@sentry/node";
 import { z } from "zod";
@@ -17,6 +18,8 @@ import {
     AUTOLOGIN_URL,
     GOOGLE_DRIVE_PICKER_CLIENT_ID,
     START_ROOM_URL,
+    ADMIN_API_TOKEN,
+    ADMIN_API_URL,
 } from "../enums/EnvironmentVariable";
 import { validateQuery } from "../services/QueryValidator";
 import { BaseHttpController } from "./BaseHttpController";
@@ -89,6 +92,36 @@ export class FrontController extends BaseHttpController {
 
     private async redirectToStartRoom(req: Request, res: Response): Promise<void> {
         debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+
+        if (ADMIN_API_URL) {
+            try {
+                const response = await axios.get<unknown>(`${ADMIN_API_URL}/api/map`, {
+                    headers: {
+                        Authorization: ADMIN_API_TOKEN ? `Bearer ${ADMIN_API_TOKEN}` : "",
+                        "X-User-ID": req.header("X-User-ID") ?? "",
+                        "X-User-Email": req.header("X-User-Email") ?? "",
+                        "X-User-Username": req.header("X-User-Username") ?? req.header("X-User-Name") ?? "",
+                        "X-User-Git-Username": req.header("X-User-Git-Username") ?? "",
+                        "X-User-Cursus-ID": req.header("X-User-Cursus-ID") ?? "",
+                        "X-User-Cursus-Session-ID": req.header("X-User-Cursus-Session-ID") ?? "",
+                        "X-User-Cursus-Role": req.header("X-User-Cursus-Role") ?? "",
+                    },
+                    params: {
+                        playUri: this.getFullUrl(req),
+                        userId: req.header("X-User-ID") ?? undefined,
+                        primary_cursus_session_id: req.header("X-User-Cursus-Session-ID") ?? undefined,
+                    },
+                    validateStatus: () => true,
+                });
+                const data = response.data as { redirectUrl?: string };
+                if (response.status >= 200 && response.status < 300 && data?.redirectUrl) {
+                    res.status(303).redirect(data.redirectUrl);
+                    return;
+                }
+            } catch (error) {
+                console.warn("Dynamic start room resolution failed; falling back to START_ROOM_URL.", error);
+            }
+        }
 
         if (!START_ROOM_URL || START_ROOM_URL === "/") {
             return this.displayFront(req, res, this.getFullUrl(req));

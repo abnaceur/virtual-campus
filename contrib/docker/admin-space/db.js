@@ -43,6 +43,36 @@ CREATE TABLE IF NOT EXISTS maps (
   description TEXT, is_default INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS campus_map_cursus_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  campus_map_id INTEGER NOT NULL,
+  gateway_cursus_id INTEGER NOT NULL,
+  gateway_cursus_session_id INTEGER NOT NULL,
+  gateway_cursus_name TEXT,
+  gateway_cursus_session_name TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  starts_at TEXT,
+  ends_at TEXT,
+  priority INTEGER NOT NULL DEFAULT 100,
+  created_by_user_id INTEGER,
+  updated_by_user_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted_at TEXT,
+  FOREIGN KEY(campus_map_id) REFERENCES maps(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_active_session_map ON campus_map_cursus_sessions(gateway_cursus_session_id) WHERE status = 'active' AND deleted_at IS NULL;
+CREATE TABLE IF NOT EXISTS gateway_cursus_session_cache (
+  gateway_cursus_id INTEGER NOT NULL,
+  gateway_cursus_session_id INTEGER PRIMARY KEY,
+  cursus_name TEXT NOT NULL,
+  cursus_session_name TEXT NOT NULL,
+  cursus_session_slug TEXT,
+  status TEXT NOT NULL,
+  start_at TEXT,
+  end_at TEXT,
+  synced_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS settings (
   id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, value TEXT,
   type TEXT NOT NULL DEFAULT 'string', category TEXT NOT NULL DEFAULT 'general',
@@ -67,6 +97,24 @@ if (!oauthColumns.has("environment_preset")) {
 if (!oauthColumns.has("token_endpoint_auth_method")) {
   db.exec("ALTER TABLE oauth_client_config ADD COLUMN token_endpoint_auth_method TEXT NOT NULL DEFAULT 'client_secret_post'");
 }
+
+const mapColumns = new Set(db.prepare("PRAGMA table_info(maps)").all().map((column) => column.name));
+const addMapColumn = (name, sql) => { if (!mapColumns.has(name)) db.exec(`ALTER TABLE maps ADD COLUMN ${sql}`); };
+addMapColumn("slug", "slug TEXT");
+addMapColumn("map_type", "map_type TEXT NOT NULL DEFAULT 'remote_map_url'");
+addMapColumn("play_path", "play_path TEXT");
+addMapColumn("map_url", "map_url TEXT");
+addMapColumn("wam_url", "wam_url TEXT");
+addMapColumn("authentication_mandatory", "authentication_mandatory INTEGER NOT NULL DEFAULT 1");
+addMapColumn("priority", "priority INTEGER NOT NULL DEFAULT 100");
+addMapColumn("preview_image_url", "preview_image_url TEXT");
+addMapColumn("metadata_json", "metadata_json TEXT");
+addMapColumn("deleted_at", "deleted_at TEXT");
+db.exec("UPDATE maps SET slug = lower(replace(name, ' ', '-')) WHERE slug IS NULL OR slug = '';");
+db.exec("UPDATE maps SET play_path = url WHERE play_path IS NULL OR play_path = '';");
+db.exec("UPDATE maps SET map_url = url WHERE map_url IS NULL OR map_url = '';");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_maps_slug ON maps(slug);");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_maps_active_default ON maps(is_default) WHERE is_default = 1 AND status = 'active' AND deleted_at IS NULL;");
 
 function encryptionKey() {
   return crypto.createHash("sha256").update(process.env.ADMIN_ENCRYPTION_KEY || process.env.ADMIN_SESSION_SECRET || "change-this-admin-encryption-key").digest();
