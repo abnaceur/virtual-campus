@@ -3,6 +3,14 @@ module.exports = function seedDefaultSettings(db, encrypt) {
   const publicDomain = process.env.DOMAIN || "play.1122.ae";
   const redirectUri = process.env.OAUTH_REDIRECT_URI || `${publicScheme}://${publicDomain}/oauth/callback`;
   const providerBaseUrl = String(process.env.OAUTH_PROVIDER_BASE_URL || "https://api.1122.ae").replace(/\/$/, "");
+  const gatewayBaseUrl = String(
+    process.env.GATEWAY_BASE_URL ||
+    process.env.P2P_GATEWAY_BASE_URL ||
+    process.env.P2P_OAUTH_SHARED_BASE_URL ||
+    process.env.OAUTH_PROVIDER_BASE_URL ||
+    (process.env.NODE_ENV === "production" ? "https://api.1122.ae" : "http://host.docker.internal:3001")
+  ).replace(/\/$/, "");
+  const gatewayTokenUrl = process.env.GATEWAY_TOKEN_URL || `${gatewayBaseUrl}/v1/oauth/token`;
   const environmentPreset = process.env.OAUTH_ENVIRONMENT_PRESET || (process.env.NODE_ENV === "production" ? "production" : "custom");
   const settings = [
     ["SERVER_NAME", "1122 Virtual Campus", "string", "general", 0],
@@ -49,7 +57,14 @@ module.exports = function seedDefaultSettings(db, encrypt) {
     ["VC_STAFF_BADGE_LABEL", process.env.VC_STAFF_BADGE_LABEL || "staff", "string", "analytics", 0],
     ["VC_STAFF_BADGE_BACKGROUND", process.env.VC_STAFF_BADGE_BACKGROUND || "#0057B8", "string", "analytics", 0],
     ["VC_STAFF_BADGE_TEXT", process.env.VC_STAFF_BADGE_TEXT || "#FFFFFF", "string", "analytics", 0],
-    ["VC_REPORT_TIMEZONE", process.env.VC_REPORT_TIMEZONE || "Asia/Dubai", "string", "analytics", 0]
+    ["VC_REPORT_TIMEZONE", process.env.VC_REPORT_TIMEZONE || "Asia/Dubai", "string", "analytics", 0],
+    ["GATEWAY_STATUS", process.env.GATEWAY_STATUS || "disabled", "string", "integrations", 0],
+    ["GATEWAY_BASE_URL", gatewayBaseUrl, "url", "integrations", 0],
+    ["GATEWAY_TOKEN_URL", gatewayTokenUrl, "url", "integrations", 0],
+    ["GATEWAY_CLIENT_ID", process.env.GATEWAY_CLIENT_ID || "", "string", "integrations", 0],
+    ["GATEWAY_CLIENT_SECRET", process.env.GATEWAY_CLIENT_SECRET || "", "string", "integrations", 1],
+    ["GATEWAY_TOKEN_AUTH_METHOD", process.env.GATEWAY_TOKEN_AUTH_METHOD || "client_secret_post", "string", "integrations", 0],
+    ["GATEWAY_SCOPES", process.env.GATEWAY_SCOPES || "campus cursus", "string", "integrations", 0]
   ];
   const insert = db.prepare("INSERT OR IGNORE INTO settings (key, value, type, category, is_secret) VALUES (?, ?, ?, ?, ?)");
   const transaction = db.transaction(() => settings.forEach((setting) => {

@@ -51,6 +51,8 @@ services:
       - ./admin-space:/app
       - admin-data:/app/data
       - oauth-runtime:/runtime
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       NODE_ENV: development
       PORT: "3003"

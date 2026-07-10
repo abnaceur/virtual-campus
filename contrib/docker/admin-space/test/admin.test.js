@@ -54,6 +54,30 @@ test("oauth seeder derives the redirect URI from the active domain", () => {
   assert.equal(oauth.public_domain, "play.1122.localhost");
 });
 
+test("settings seeder fills 1122 Gateway defaults for P2P communication", () => {
+  const previousSharedBaseUrl = process.env.P2P_OAUTH_SHARED_BASE_URL;
+  const previousGatewayTokenUrl = process.env.GATEWAY_TOKEN_URL;
+  try {
+    process.env.P2P_OAUTH_SHARED_BASE_URL = "http://p2p-gateway:3000/";
+    process.env.GATEWAY_TOKEN_URL = "";
+    const seedSettings = require("../seeders/002-default-settings");
+    for (const key of ["GATEWAY_BASE_URL", "GATEWAY_TOKEN_URL", "GATEWAY_STATUS", "GATEWAY_TOKEN_AUTH_METHOD", "GATEWAY_SCOPES"]) {
+      db.prepare("DELETE FROM settings WHERE key = ?").run(key);
+    }
+    seedSettings(db, encrypt);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_BASE_URL'").get().value, "http://p2p-gateway:3000");
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_TOKEN_URL'").get().value, "http://p2p-gateway:3000/v1/oauth/token");
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_STATUS'").get().value, "disabled");
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_TOKEN_AUTH_METHOD'").get().value, "client_secret_post");
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_SCOPES'").get().value, "campus cursus");
+  } finally {
+    if (previousSharedBaseUrl === undefined) delete process.env.P2P_OAUTH_SHARED_BASE_URL;
+    else process.env.P2P_OAUTH_SHARED_BASE_URL = previousSharedBaseUrl;
+    if (previousGatewayTokenUrl === undefined) delete process.env.GATEWAY_TOKEN_URL;
+    else process.env.GATEWAY_TOKEN_URL = previousGatewayTokenUrl;
+  }
+});
+
 test("seeded admin signs in locally and is forced to replace the temporary password", async () => {
   process.env.ADMIN_SESSION_SECURE = "false";
   process.env.ADMIN_SESSION_SECRET = "test-session-secret";
