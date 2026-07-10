@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_TEMPLATE="$ROOT_DIR/contrib/docker/.env.dev.template"
-ENV_FILE="$ROOT_DIR/contrib/docker/.env.dev"
-COMPOSE_FILE="$ROOT_DIR/contrib/docker/docker-compose.dev.yaml"
-HOST_GATEWAY_COMPOSE_FILE="$ROOT_DIR/contrib/docker/docker-compose.host-gateway.yaml"
-CERT_SCRIPT="$ROOT_DIR
+R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.."&&pwd)"
+E="$R/contrib/docker/.env.dev"
+T="$R/contrib/docker/.env.dev.template"
+C="$R/contrib/docker/docker-compose.dev.yaml"
+H="$R/contrib/docker/docker-compose.host-gateway.yaml"
+docker info >/dev/null
+[[ -f "$E" ]]||cp "$T" "$E"
+"$R/scripts/generate-dev-cert.sh"
+docker compose --env-file "$E" -f "$C" -f "$H" config >/dev
