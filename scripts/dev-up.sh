@@ -1,7 +1,7 @@
-#!/usr/bin/env bash
-set -euo pipefail
-R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.."&&pwd)";E="$R/contrib/docker/.env.dev";T="$R/contrib/docker/.env.dev.template";C="$R/contrib/docker/docker-compose.dev.yaml";H="$R/contrib/docker/docker-compose.host-gateway.yaml"
-docker info >/dev/null
-[[ -f "$E" ]]||cp "$T" "$E"
+#!/bin/sh
+set -eu
+R=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+E="$R/contrib/docker/.env.dev"
+[ -f "$E" ] || cp "$R/contrib/docker/.env.dev.template" "$E"
 "$R/scripts/generate-dev-cert.sh"
-docker compose --env-file
+docker compose --env-file "$E" -f "$R/contrib/docker/docker-compose.dev.yaml" -f "$R/contrib/docker/docker-compose.host-gateway.yaml" up -d
