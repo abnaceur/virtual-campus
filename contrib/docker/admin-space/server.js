@@ -232,11 +232,36 @@ function gatewayConfig() {
     client_id: getSettingValue("GATEWAY_CLIENT_ID", ""),
     client_secret: getSecretSetting("GATEWAY_CLIENT_SECRET"),
     token_endpoint_auth_method: getSettingValue("GATEWAY_TOKEN_AUTH_METHOD", "client_secret_post"),
-    scopes: getSettingValue("GATEWAY_SCOPES", "campus cursus"),
+    scopes: getSettingValue("GATEWAY_SCOPES", "cursus.read.any"),
     status: getSettingValue("GATEWAY_STATUS", "disabled")
   };
 }
 let gatewayTokenCache = null;
+function clearGatewayTokenCache() { gatewayTokenCache = null; }
+function sanitizeGatewayErrorMessage(message) {
+  return String(message || "Gateway request failed")
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
+    .replace(/(client_secret=)[^&\s]+/gi, "$1[redacted]")
+    .replace(/(access_token["']?\s*[:=]\s*["']?)[A-Za-z0-9._~+/=-]+/gi, "$1[redacted]");
+}
+function gatewayErrorFor(status, data, fallback) {
+  const raw = data?.error_description || data?.message || data?.error || fallback;
+  let prefix = "";
+  if (status === 400 && /unknown|inactive.*scope|scope/i.test(raw)) prefix = "Invalid scope: ";
+  else if (status === 401 && /service application/i.test(raw)) prefix = "Invalid client type: ";
+  else if (status === 401) prefix = "Invalid client credentials: ";
+  else if (status === 403) prefix = "Insufficient permission: ";
+  else if (status === 404) prefix = "Endpoint not found: ";
+  return new Error(sanitizeGatewayErrorMessage(`${prefix}${raw}`));
+}
+function fetchTimeoutOptions(options = {}, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return {
+    options: { ...options, signal: controller.signal },
+    done: () => clearTimeout(timer)
+  };
+}
 async function getGatewayServiceToken() {
   const config = gatewayConfig();
   if (config.status !== "enabled") throw new Error("Gateway integration is disabled");
@@ -246,25 +271,107 @@ async function getGatewayServiceToken() {
   const headers = { accept: "application/json", "content-type": "application/x-www-form-urlencoded" };
   if (config.token_endpoint_auth_method === "client_secret_basic") {
     headers.authorization = `Basic ${Buffer.from(`${config.client_id}:${config.client_secret}`).toString("base64")}`;
-    body.set("client_id", config.client_id);
   } else {
     body.set("client_id", config.client_id);
     body.set("client_secret", config.client_secret);
   }
-  const response = await fetch(config.token_url, { method: "POST", headers, body });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.access_token) throw new Error(data.error_description || data.message || `Gateway token request failed with ${response.status}`);
-  gatewayTokenCache = { accessToken: data.access_token, expiresAt: Date.now() + Number(data.expires_in || 900) * 1000 };
-  return gatewayTokenCache.accessToken;
+  const request = fetchTimeoutOptions({ method: "POST", headers, body });
+  try {
+    const response = await fetch(config.token_url, request.options);
+    const text = await response.text();
+    const data = text ? JSON.parse(text) : {};
+    if (!response.ok || !data.access_token) throw gatewayErrorFor(response.status, data, `Gateway token endpoint failed with HTTP ${response.status}`);
+    const expiresIn = Math.max(0, Number(data.expires_in || 900));
+    gatewayTokenCache = { accessToken: data.access_token, expiresAt: Date.now() + expiresIn * 1000 };
+    return gatewayTokenCache.accessToken;
+  } catch (error) {
+    if (error?.name === "AbortError") throw new Error("Network failure: Gateway token request timed out");
+    if (error instanceof SyntaxError) throw new Error("Token endpoint failure: Gateway token endpoint returned malformed JSON");
+    if (/fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN/i.test(error?.message || "")) throw new Error(`DNS failure: ${sanitizeGatewayErrorMessage(error.message)}`);
+    throw new Error(sanitizeGatewayErrorMessage(error.message));
+  } finally {
+    request.done();
+  }
 }
 async function gatewayGet(pathname) {
   const config = gatewayConfig();
   const token = await getGatewayServiceToken();
   const base = config.gateway_base_url.replace(/\/$/, "");
-  const response = await fetch(`${base}${pathname}`, { headers: { accept: "application/json", authorization: `Bearer ${token}` } });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.message || data.error || `Gateway request failed with ${response.status}`);
-  return data;
+  const request = fetchTimeoutOptions({ headers: { accept: "application/json", authorization: `Bearer ${token}` } });
+  try {
+    const response = await fetch(`${base}${pathname}`, request.options);
+    const text = await response.text();
+    const data = text ? JSON.parse(text) : {};
+    if (!response.ok) throw gatewayErrorFor(response.status, data, `Gateway endpoint failed with HTTP ${response.status}`);
+    return data;
+  } catch (error) {
+    if (error?.name === "AbortError") throw new Error("Network failure: Gateway endpoint request timed out");
+    if (error instanceof SyntaxError) throw new Error("Malformed response: Gateway returned non-JSON or invalid JSON");
+    if (/fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN/i.test(error?.message || "")) throw new Error(`DNS failure: ${sanitizeGatewayErrorMessage(error.message)}`);
+    throw new Error(sanitizeGatewayErrorMessage(error.message));
+  } finally {
+    request.done();
+  }
+}
+const gatewaySessionStatuses = new Set(["planned", "active", "completed", "archived"]);
+function validateGatewayCursusSessionsResponse(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Malformed response: top-level Gateway response must be an object");
+  if (!Array.isArray(data.sessions)) throw new Error("Malformed response: sessions must be an array");
+  if (!Number.isFinite(Number(data.total)) || Number(data.total) < 0) throw new Error("Malformed response: total must be a non-negative number");
+  if (Number(data.total) !== data.sessions.length) throw new Error("Malformed response: total must equal sessions.length");
+  const seen = new Set();
+  for (const [index, session] of data.sessions.entries()) {
+    if (!session || typeof session !== "object" || Array.isArray(session)) throw new Error(`Malformed response: session ${index + 1} must be an object`);
+    if (!Number.isFinite(Number(session.cursus_id))) throw new Error(`Malformed response: session ${index + 1} has invalid cursus_id`);
+    if (!Number.isFinite(Number(session.cursus_session_id))) throw new Error(`Malformed response: session ${index + 1} has invalid cursus_session_id`);
+    if (seen.has(Number(session.cursus_session_id))) throw new Error(`Malformed response: duplicate cursus_session_id ${session.cursus_session_id}`);
+    seen.add(Number(session.cursus_session_id));
+    if (!String(session.cursus_name || "").trim()) throw new Error(`Malformed response: session ${index + 1} has empty cursus_name`);
+    if (!String(session.cursus_session_name || "").trim()) throw new Error(`Malformed response: session ${index + 1} has empty cursus_session_name`);
+    if (!gatewaySessionStatuses.has(session.status)) throw new Error(`Malformed response: session ${index + 1} has invalid status`);
+    for (const field of ["start_at", "end_at"]) {
+      if (session[field] !== null && session[field] !== undefined && Number.isNaN(new Date(session[field]).getTime())) {
+        throw new Error(`Malformed response: session ${index + 1} has invalid ${field}`);
+      }
+    }
+  }
+  return data.sessions.map((session) => ({
+    cursus_id: Number(session.cursus_id),
+    cursus_session_id: Number(session.cursus_session_id),
+    cursus_name: String(session.cursus_name),
+    cursus_session_name: String(session.cursus_session_name),
+    cursus_session_slug: session.cursus_session_slug == null ? null : String(session.cursus_session_slug),
+    status: session.status,
+    start_at: session.start_at == null ? null : new Date(session.start_at).toISOString(),
+    end_at: session.end_at == null ? null : new Date(session.end_at).toISOString()
+  }));
+}
+async function fetchGatewayCursusSessions() {
+  const data = await gatewayGet("/v1/integrations/virtual-campus/cursus-sessions?statuses=active,planned");
+  const sessions = validateGatewayCursusSessionsResponse(data);
+  return { sessions, total: Number(data.total), synced_at: data.synced_at };
+}
+function syncGatewayCursusSessions(sessions) {
+  const now = new Date().toISOString();
+  const incoming = new Set(sessions.map((item) => item.cursus_session_id));
+  const existingRows = db.prepare("SELECT gateway_cursus_session_id, status FROM gateway_cursus_session_cache").all();
+  const existing = new Map(existingRows.map((row) => [Number(row.gateway_cursus_session_id), row]));
+  const activePlannedMissing = existingRows.filter((row) => ["active", "planned"].includes(row.status) && !incoming.has(Number(row.gateway_cursus_session_id)));
+  let created = 0;
+  let updated = 0;
+  const upsert = db.prepare(`INSERT INTO gateway_cursus_session_cache (gateway_cursus_id,gateway_cursus_session_id,cursus_name,cursus_session_name,cursus_session_slug,status,start_at,end_at,synced_at)
+    VALUES (?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(gateway_cursus_session_id) DO UPDATE SET gateway_cursus_id=excluded.gateway_cursus_id,cursus_name=excluded.cursus_name,cursus_session_name=excluded.cursus_session_name,cursus_session_slug=excluded.cursus_session_slug,status=excluded.status,start_at=excluded.start_at,end_at=excluded.end_at,synced_at=excluded.synced_at`);
+  const archive = db.prepare("UPDATE gateway_cursus_session_cache SET status='archived', synced_at=? WHERE gateway_cursus_session_id=? AND status IN ('active','planned')");
+  db.transaction(() => {
+    for (const item of sessions) {
+      if (existing.has(item.cursus_session_id)) updated += 1;
+      else created += 1;
+      upsert.run(item.cursus_id, item.cursus_session_id, item.cursus_name, item.cursus_session_name, item.cursus_session_slug, item.status, item.start_at, item.end_at, now);
+    }
+    for (const row of activePlannedMissing) archive.run(now, row.gateway_cursus_session_id);
+  })();
+  return { total: sessions.length, created, updated, archived: activePlannedMissing.length, syncedAt: now };
 }
 function validatePlayPath(value) {
   const playPath = String(value || "").trim();
@@ -993,6 +1100,9 @@ app.post("/maps/:id/cursus-sessions", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"
     if (!map || map.status !== "active") throw new Error("Only active maps can be assigned to sessions.");
     const session = db.prepare("SELECT * FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=?").get(req.body.gateway_cursus_session_id);
     if (!session) throw new Error("Sync this cursus session from Gateway before assigning it.");
+    if (!["active", "planned"].includes(session.status)) throw new Error("Only active or planned cursus sessions can be assigned to maps.");
+    const existing = db.prepare("SELECT id FROM campus_map_cursus_sessions WHERE gateway_cursus_session_id=? AND status='active' AND deleted_at IS NULL").get(session.gateway_cursus_session_id);
+    if (existing) throw new Error("That cursus session already has an active map assignment.");
     db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id,gateway_cursus_id,gateway_cursus_session_id,gateway_cursus_name,gateway_cursus_session_name,status,created_by_user_id,updated_by_user_id)
       VALUES (?,?,?,?,?,'active',?,?)`).run(map.id, session.gateway_cursus_id, session.gateway_cursus_session_id, session.cursus_name, session.cursus_session_name, req.admin.id, req.admin.id);
     audit(req.admin.id, "ASSIGN", "map_cursus_session", `${map.id}:${session.gateway_cursus_session_id}`);
@@ -1010,7 +1120,17 @@ app.post("/maps/:id/cursus-sessions/:assignmentId/delete", requireRoles("CAMPUS_
 app.get("/gateway", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER", "MAP_MANAGER"), (req, res) => {
   const config = gatewayConfig();
   const rows = db.prepare("SELECT * FROM gateway_cursus_session_cache ORDER BY synced_at DESC, cursus_name, cursus_session_name LIMIT 100").all();
-  res.send(page(req, "1122 Gateway", `<section class="grid two"><article class="card"><h2>Gateway integration</h2><form method="post" action="/gateway" class="stack">${csrf(req)}<label>Status<select name="status"><option value="enabled"${selected(config.status, "enabled")}>enabled</option><option value="disabled"${selected(config.status, "disabled")}>disabled</option></select></label><label>Gateway Base URL<input name="gateway_base_url" value="${h(config.gateway_base_url)}" placeholder="https://api.1122.ae"></label><label>OAuth Token URL<input name="token_url" value="${h(config.token_url)}"></label><label>OAuth Client ID<input name="client_id" value="${h(config.client_id)}"></label><label>OAuth Client Secret<input type="password" name="client_secret" placeholder="${config.client_secret ? "Stored — leave blank to keep" : "Required when enabled"}"></label><label>Token auth method<select name="token_endpoint_auth_method"><option value="client_secret_post"${selected(config.token_endpoint_auth_method, "client_secret_post")}>client_secret_post</option><option value="client_secret_basic"${selected(config.token_endpoint_auth_method, "client_secret_basic")}>client_secret_basic</option></select></label><label>Scopes<input name="scopes" value="${h(config.scopes)}"></label><button class="primary">Save configuration</button></form><form method="post" action="/gateway/test">${csrf(req)}<button>Test connection</button></form><form method="post" action="/gateway/sync">${csrf(req)}<button>Sync cursus sessions</button></form></article><article class="card"><h2>Cached cursus sessions</h2><div class="table-wrap"><table><thead><tr><th>Cursus</th><th>Session</th><th>Status</th><th>Synced</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${h(row.cursus_name)}</td><td>${h(row.cursus_session_name)}</td><td>${badge(row.status)}</td><td>${h(row.synced_at)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">No sessions synced yet.</td></tr>`}</tbody></table></div></article></section>`));
+  const cachedTotal = db.prepare("SELECT COUNT(*) count FROM gateway_cursus_session_cache").get().count;
+  const counts = db.prepare("SELECT status, COUNT(*) count FROM gateway_cursus_session_cache GROUP BY status").all().reduce((acc, row) => ({ ...acc, [row.status]: row.count }), {});
+  const gatewayMeta = {
+    testStatus: getSettingValue("GATEWAY_LAST_TEST_STATUS", "not tested"),
+    testMessage: getSettingValue("GATEWAY_LAST_TEST_MESSAGE", "No connection test has been run."),
+    testedAt: getSettingValue("GATEWAY_LAST_TESTED_AT", ""),
+    syncStatus: getSettingValue("GATEWAY_LAST_SYNC_STATUS", "not synced"),
+    syncMessage: getSettingValue("GATEWAY_LAST_SYNC_MESSAGE", "No synchronization has been run."),
+    syncedAt: getSettingValue("GATEWAY_LAST_SYNCED_AT", "")
+  };
+  res.send(page(req, "1122 Gateway", `<section class="grid two"><article class="card"><h2>Gateway integration</h2><dl class="detail-list"><dt>Integration</dt><dd>${badge(config.status)}</dd><dt>Last test</dt><dd>${badge(gatewayMeta.testStatus)} ${h(gatewayMeta.testedAt || "—")}<small>${h(gatewayMeta.testMessage)}</small></dd><dt>Last sync</dt><dd>${badge(gatewayMeta.syncStatus)} ${h(gatewayMeta.syncedAt || "—")}<small>${h(gatewayMeta.syncMessage)}</small></dd><dt>Cached sessions</dt><dd>${fmtNumber(cachedTotal)} total · ${fmtNumber(counts.active)} active · ${fmtNumber(counts.planned)} planned · ${fmtNumber(counts.archived)} archived</dd></dl><form method="post" action="/gateway" class="stack">${csrf(req)}<label>Status<select name="status"><option value="enabled"${selected(config.status, "enabled")}>enabled</option><option value="disabled"${selected(config.status, "disabled")}>disabled</option></select></label><label>Gateway Base URL<input name="gateway_base_url" value="${h(config.gateway_base_url)}" placeholder="http://host.docker.internal:3001"></label><label>OAuth Token URL<input name="token_url" value="${h(config.token_url)}"></label><label>OAuth Client ID<input name="client_id" value="${h(config.client_id)}"></label><label>OAuth Client Secret<input type="password" name="client_secret" placeholder="${config.client_secret ? "Stored — leave blank to keep" : "Required when enabled"}"></label><label>Token auth method<select name="token_endpoint_auth_method"><option value="client_secret_post"${selected(config.token_endpoint_auth_method, "client_secret_post")}>client_secret_post</option><option value="client_secret_basic"${selected(config.token_endpoint_auth_method, "client_secret_basic")}>client_secret_basic</option></select></label><label>Scopes<input name="scopes" value="${h(config.scopes)}"></label><p class="muted">Use a dedicated P2P OAuth service application with the cursus.read.any scope and permission. Do not use the learner-login OAuth client.</p><button class="primary">Save configuration</button></form><form method="post" action="/gateway/test">${csrf(req)}<button>Test connection</button></form><form method="post" action="/gateway/sync">${csrf(req)}<button>Sync cursus sessions</button></form></article><article class="card"><h2>Cached cursus sessions</h2><div class="table-wrap"><table><thead><tr><th>Cursus</th><th>Session</th><th>Status</th><th>Synced</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${h(row.cursus_name)}</td><td>${h(row.cursus_session_name)}</td><td>${badge(row.status)}</td><td>${h(row.synced_at)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">No sessions synced yet.</td></tr>`}</tbody></table></div></article></section>`));
 });
 app.post("/gateway", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER"), verifyCsrf, (req, res) => {
   upsertSettingValue("GATEWAY_STATUS", req.body.status === "enabled" ? "enabled" : "disabled", "string", "integrations");
@@ -1019,38 +1139,46 @@ app.post("/gateway", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER"), verifyCsrf,
   upsertSettingValue("GATEWAY_CLIENT_ID", req.body.client_id, "string", "integrations");
   upsertSettingValue("GATEWAY_CLIENT_SECRET", req.body.client_secret, "string", "integrations", true);
   upsertSettingValue("GATEWAY_TOKEN_AUTH_METHOD", ["client_secret_post", "client_secret_basic"].includes(req.body.token_endpoint_auth_method) ? req.body.token_endpoint_auth_method : "client_secret_post", "string", "integrations");
-  upsertSettingValue("GATEWAY_SCOPES", req.body.scopes || "campus cursus", "string", "integrations");
-  gatewayTokenCache = null;
+  upsertSettingValue("GATEWAY_SCOPES", req.body.scopes || "cursus.read.any", "string", "integrations");
+  clearGatewayTokenCache();
   audit(req.admin.id, "UPDATE", "gateway_integration", "1122");
   flash(req, "success", "Gateway integration saved.");
   res.redirect("/gateway");
 });
 app.post("/gateway/test", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER", "MAP_MANAGER"), verifyCsrf, async (req, res) => {
   try {
-    await getGatewayServiceToken();
+    const data = await fetchGatewayCursusSessions();
+    const count = data.sessions.length;
+    const message = `Gateway connection succeeded. ${count} active or planned cursus ${count === 1 ? "session is" : "sessions are"} accessible.`;
     upsertSettingValue("GATEWAY_LAST_TEST_STATUS", "success", "string", "integrations");
-    upsertSettingValue("GATEWAY_LAST_TEST_MESSAGE", "Connection succeeded", "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_TEST_MESSAGE", message, "string", "integrations");
     upsertSettingValue("GATEWAY_LAST_TESTED_AT", new Date().toISOString(), "string", "integrations");
-    flash(req, "success", "Gateway connection succeeded.");
+    flash(req, "success", message);
   } catch (error) {
+    const message = sanitizeGatewayErrorMessage(error.message);
     upsertSettingValue("GATEWAY_LAST_TEST_STATUS", "failed", "string", "integrations");
-    upsertSettingValue("GATEWAY_LAST_TEST_MESSAGE", error.message, "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_TEST_MESSAGE", message, "string", "integrations");
     upsertSettingValue("GATEWAY_LAST_TESTED_AT", new Date().toISOString(), "string", "integrations");
-    flash(req, "error", `Gateway connection failed: ${error.message}`);
+    flash(req, "error", `Gateway connection failed: ${message}`);
   }
   res.redirect("/gateway");
 });
 app.post("/gateway/sync", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER", "MAP_MANAGER"), verifyCsrf, async (req, res) => {
   try {
-    const data = await gatewayGet("/v1/integrations/virtual-campus/cursus-sessions?status=active");
-    const upsert = db.prepare(`INSERT INTO gateway_cursus_session_cache (gateway_cursus_id,gateway_cursus_session_id,cursus_name,cursus_session_name,cursus_session_slug,status,start_at,end_at,synced_at)
-      VALUES (?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
-      ON CONFLICT(gateway_cursus_session_id) DO UPDATE SET gateway_cursus_id=excluded.gateway_cursus_id,cursus_name=excluded.cursus_name,cursus_session_name=excluded.cursus_session_name,cursus_session_slug=excluded.cursus_session_slug,status=excluded.status,start_at=excluded.start_at,end_at=excluded.end_at,synced_at=CURRENT_TIMESTAMP`);
-    const transaction = db.transaction(() => (data.sessions || []).forEach((item) => upsert.run(item.cursus_id, item.cursus_session_id, item.cursus_name, item.cursus_session_name, item.cursus_session_slug, item.status, item.start_at, item.end_at)));
-    transaction();
-    audit(req.admin.id, "SYNC", "gateway_cursus_sessions", "active", { count: (data.sessions || []).length });
-    flash(req, "success", `Synced ${(data.sessions || []).length} active cursus sessions.`);
-  } catch (error) { flash(req, "error", `Gateway sync failed: ${error.message}`); }
+    const data = await fetchGatewayCursusSessions();
+    const summary = syncGatewayCursusSessions(data.sessions);
+    const message = `Synced ${summary.total} cursus sessions: ${summary.created} created, ${summary.updated} updated, ${summary.archived} archived.`;
+    upsertSettingValue("GATEWAY_LAST_SYNC_STATUS", "success", "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_SYNC_MESSAGE", message, "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_SYNCED_AT", summary.syncedAt, "string", "integrations");
+    audit(req.admin.id, "SYNC", "gateway_cursus_sessions", "active,planned", summary);
+    flash(req, "success", message);
+  } catch (error) {
+    const message = sanitizeGatewayErrorMessage(error.message);
+    upsertSettingValue("GATEWAY_LAST_SYNC_STATUS", "failed", "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_SYNC_MESSAGE", message, "string", "integrations");
+    flash(req, "error", `Gateway sync failed: ${message}`);
+  }
   res.redirect("/gateway");
 });
 
@@ -1107,8 +1235,15 @@ app.get("/api/admin/maps/:id/cursus-sessions", requireAdminApiToken, (req, res) 
 app.post("/api/admin/maps/:id/cursus-sessions", requireAdminApiToken, (req, res) => {
   try {
     const body = req.body || {};
+    const map = db.prepare("SELECT id,status FROM maps WHERE id=? AND deleted_at IS NULL").get(req.params.id);
+    if (!map || map.status !== "active") throw new Error("INACTIVE_MAP");
+    const session = db.prepare("SELECT * FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=?").get(body.gateway_cursus_session_id);
+    if (!session) throw new Error("SESSION_NOT_SYNCED");
+    if (!["active", "planned"].includes(session.status)) throw new Error("SESSION_NOT_SELECTABLE");
+    const existing = db.prepare("SELECT id FROM campus_map_cursus_sessions WHERE gateway_cursus_session_id=? AND status='active' AND deleted_at IS NULL").get(session.gateway_cursus_session_id);
+    if (existing) throw new Error("SESSION_ALREADY_ASSIGNED");
     const result = db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id,gateway_cursus_id,gateway_cursus_session_id,gateway_cursus_name,gateway_cursus_session_name,status,priority)
-      VALUES (?,?,?,?,?,'active',?)`).run(req.params.id, body.gateway_cursus_id, body.gateway_cursus_session_id, body.gateway_cursus_name || null, body.gateway_cursus_session_name || null, body.priority || 100);
+      VALUES (?,?,?,?,?,'active',?)`).run(req.params.id, session.gateway_cursus_id, session.gateway_cursus_session_id, session.cursus_name, session.cursus_session_name, body.priority || 100);
     res.status(201).json(db.prepare("SELECT * FROM campus_map_cursus_sessions WHERE id=?").get(result.lastInsertRowid));
   } catch (error) { res.status(400).json({ error: error.code === "SQLITE_CONSTRAINT_UNIQUE" ? "SESSION_ALREADY_ASSIGNED" : error.message }); }
 });
@@ -1117,7 +1252,7 @@ app.delete("/api/admin/maps/:id/cursus-sessions/:assignmentId", requireAdminApiT
   res.sendStatus(204);
 });
 app.get("/api/admin/gateway/test", requireAdminApiToken, async (_req, res) => {
-  try { await getGatewayServiceToken(); res.json({ status: "success" }); } catch (error) { res.status(502).json({ status: "failed", error: error.message }); }
+  try { const data = await fetchGatewayCursusSessions(); res.json({ status: "success", count: data.sessions.length }); } catch (error) { res.status(502).json({ status: "failed", error: sanitizeGatewayErrorMessage(error.message) }); }
 });
 app.get("/api/admin/gateway/cursus-sessions", requireAdminApiToken, (req, res) => {
   const status = req.query.status || "active";
@@ -1138,7 +1273,7 @@ app.patch("/api/admin/gateway/config", requireAdminApiToken, (req, res) => {
       upsertSettingValue(setting, req.body[key], "string", "integrations", key === "client_secret");
     }
   }
-  gatewayTokenCache = null;
+  clearGatewayTokenCache();
   res.json({ status: "ok" });
 });
 
@@ -1201,4 +1336,11 @@ app.use((error, req, res, _next) => {
 });
 
 if (require.main === module) app.listen(port, "0.0.0.0", () => console.log(`1122 Virtual Campus Admin listening on ${port}`));
-module.exports = app;
+module.exports = Object.assign(app, {
+  clearGatewayTokenCache,
+  fetchGatewayCursusSessions,
+  getGatewayServiceToken,
+  syncGatewayCursusSessions,
+  validateGatewayCursusSessionsResponse,
+  _gatewayTokenCache: () => gatewayTokenCache
+});

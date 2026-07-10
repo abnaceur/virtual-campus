@@ -58,24 +58,111 @@ test("settings seeder fills 1122 Gateway defaults for P2P communication", () => 
   const previousSharedBaseUrl = process.env.P2P_OAUTH_SHARED_BASE_URL;
   const previousGatewayTokenUrl = process.env.GATEWAY_TOKEN_URL;
   try {
-    process.env.P2P_OAUTH_SHARED_BASE_URL = "http://p2p-gateway:3000/";
+    delete process.env.P2P_OAUTH_SHARED_BASE_URL;
     process.env.GATEWAY_TOKEN_URL = "";
     const seedSettings = require("../seeders/002-default-settings");
     for (const key of ["GATEWAY_BASE_URL", "GATEWAY_TOKEN_URL", "GATEWAY_STATUS", "GATEWAY_TOKEN_AUTH_METHOD", "GATEWAY_SCOPES"]) {
       db.prepare("DELETE FROM settings WHERE key = ?").run(key);
     }
     seedSettings(db, encrypt);
-    assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_BASE_URL'").get().value, "http://p2p-gateway:3000");
-    assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_TOKEN_URL'").get().value, "http://p2p-gateway:3000/v1/oauth/token");
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_BASE_URL'").get().value, "http://host.docker.internal:3001");
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_TOKEN_URL'").get().value, "http://host.docker.internal:3001/v1/oauth/token");
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_STATUS'").get().value, "disabled");
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_TOKEN_AUTH_METHOD'").get().value, "client_secret_post");
-    assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_SCOPES'").get().value, "campus cursus");
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='GATEWAY_SCOPES'").get().value, "cursus.read.any");
   } finally {
     if (previousSharedBaseUrl === undefined) delete process.env.P2P_OAUTH_SHARED_BASE_URL;
     else process.env.P2P_OAUTH_SHARED_BASE_URL = previousSharedBaseUrl;
     if (previousGatewayTokenUrl === undefined) delete process.env.GATEWAY_TOKEN_URL;
     else process.env.GATEWAY_TOKEN_URL = previousGatewayTokenUrl;
   }
+});
+
+test("Gateway response validation rejects malformed cursus-session snapshots", () => {
+  const app = require("../server");
+  const valid = {
+    sessions: [{
+      cursus_id: 1,
+      cursus_session_id: 12,
+      cursus_name: "Sahara",
+      cursus_session_name: "Sahara July 2026",
+      cursus_session_slug: "sahara-july-2026",
+      status: "active",
+      start_at: "2026-07-01T00:00:00.000Z",
+      end_at: null
+    }],
+    total: 1,
+    synced_at: "2026-07-10T08:00:00.000Z"
+  };
+  assert.equal(app.validateGatewayCursusSessionsResponse(valid)[0].cursus_session_id, 12);
+  assert.throws(() => app.validateGatewayCursusSessionsResponse({ total: 0 }), /sessions must be an array/);
+  assert.throws(() => app.validateGatewayCursusSessionsResponse({ sessions: {}, total: 0 }), /sessions must be an array/);
+  assert.throws(() => app.validateGatewayCursusSessionsResponse({ ...valid, total: 2 }), /total must equal/);
+  assert.throws(() => app.validateGatewayCursusSessionsResponse({ sessions: [{ ...valid.sessions[0], cursus_id: "x" }], total: 1 }), /invalid cursus_id/);
+  assert.throws(() => app.validateGatewayCursusSessionsResponse({ sessions: [{ ...valid.sessions[0], status: "paused" }], total: 1 }), /invalid status/);
+  assert.throws(() => app.validateGatewayCursusSessionsResponse({ sessions: [{ ...valid.sessions[0], start_at: "not-a-date" }], total: 1 }), /invalid start_at/);
+  assert.throws(() => app.validateGatewayCursusSessionsResponse({ sessions: [valid.sessions[0], valid.sessions[0]], total: 2 }), /duplicate cursus_session_id/);
+});
+
+test("Gateway token acquisition supports post and basic auth, caches tokens, and sanitizes failures", async () => {
+  const app = require("../server");
+  const previousFetch = global.fetch;
+  db.prepare("DELETE FROM settings WHERE key LIKE 'GATEWAY_%'").run();
+  const put = (key, value, secret = false) => db.prepare("INSERT INTO settings (key,value,type,category,is_secret) VALUES (?,?,?,?,?)").run(key, secret ? encrypt(value) : value, "string", "integrations", secret ? 1 : 0);
+  put("GATEWAY_STATUS", "enabled");
+  put("GATEWAY_BASE_URL", "https://gateway.example.test");
+  put("GATEWAY_TOKEN_URL", "https://gateway.example.test/v1/oauth/token");
+  put("GATEWAY_CLIENT_ID", "vc-sync");
+  put("GATEWAY_CLIENT_SECRET", "super-secret", true);
+  put("GATEWAY_TOKEN_AUTH_METHOD", "client_secret_post");
+  put("GATEWAY_SCOPES", "cursus.read.any");
+  let calls = 0;
+  global.fetch = async (_url, options) => {
+    calls += 1;
+    const body = options.body.toString();
+    assert.match(body, /grant_type=client_credentials/);
+    assert.match(body, /client_id=vc-sync/);
+    assert.match(body, /client_secret=super-secret/);
+    assert.match(body, /scope=cursus.read.any/);
+    return new Response(JSON.stringify({ access_token: "token-post", token_type: "Bearer", expires_in: 900 }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  app.clearGatewayTokenCache();
+  assert.equal(await app.getGatewayServiceToken(), "token-post");
+  assert.equal(await app.getGatewayServiceToken(), "token-post");
+  assert.equal(calls, 1);
+
+  app.clearGatewayTokenCache();
+  db.prepare("UPDATE settings SET value='client_secret_basic' WHERE key='GATEWAY_TOKEN_AUTH_METHOD'").run();
+  global.fetch = async (_url, options) => {
+    assert.equal(options.headers.authorization, `Basic ${Buffer.from("vc-sync:super-secret").toString("base64")}`);
+    assert.doesNotMatch(options.body.toString(), /client_secret/);
+    return new Response(JSON.stringify({ access_token: "token-basic", expires_in: 1 }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  assert.equal(await app.getGatewayServiceToken(), "token-basic");
+
+  app.clearGatewayTokenCache();
+  global.fetch = async () => new Response(JSON.stringify({ error: "invalid_client", error_description: "bad client_secret=super-secret" }), { status: 401, headers: { "content-type": "application/json" } });
+  await assert.rejects(() => app.getGatewayServiceToken(), (error) => {
+    assert.match(error.message, /Invalid client credentials/);
+    assert.doesNotMatch(error.message, /super-secret/);
+    return true;
+  });
+  global.fetch = previousFetch;
+});
+
+test("Gateway synchronization upserts and archives inside a snapshot transaction", () => {
+  const app = require("../server");
+  db.prepare("DELETE FROM gateway_cursus_session_cache").run();
+  db.prepare(`INSERT INTO gateway_cursus_session_cache (gateway_cursus_id,gateway_cursus_session_id,cursus_name,cursus_session_name,cursus_session_slug,status,start_at,end_at,synced_at)
+    VALUES (1,10,'Old','Old Active','old-active','active',NULL,NULL,'old'),(1,11,'Old','Existing Planned','existing-planned','planned',NULL,NULL,'old')`).run();
+  const summary = app.syncGatewayCursusSessions([
+    { cursus_id: 1, cursus_session_id: 11, cursus_name: "Sahara", cursus_session_name: "Updated Planned", cursus_session_slug: "updated-planned", status: "planned", start_at: null, end_at: null },
+    { cursus_id: 2, cursus_session_id: 12, cursus_name: "Atlas", cursus_session_name: "New Active", cursus_session_slug: "new-active", status: "active", start_at: null, end_at: null }
+  ]);
+  assert.deepEqual({ total: summary.total, created: summary.created, updated: summary.updated, archived: summary.archived }, { total: 2, created: 1, updated: 1, archived: 1 });
+  assert.equal(db.prepare("SELECT status FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=10").get().status, "archived");
+  assert.equal(db.prepare("SELECT cursus_session_name FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=11").get().cursus_session_name, "Updated Planned");
+  assert.equal(db.prepare("SELECT status FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=12").get().status, "active");
 });
 
 test("seeded admin signs in locally and is forced to replace the temporary password", async () => {
