@@ -1,11 +1,17 @@
 import type {
     CampusAdminAuditLog,
     CampusAttendanceSession,
+    AttendanceDashboard,
     CampusDailyAttendance,
     CampusDashboardSummary,
+    CursusSessionAttendanceSummary,
     CampusInteractionEvent,
     CampusKnownUser,
+    MapAttendanceSummary,
     CampusTagDefinition,
+    UserAttendanceCalendar,
+    UserAttendanceDayDetail,
+    UserAttendanceSummary,
     CampusUserTag,
 } from "./AnalyticsTypes";
 
@@ -22,9 +28,18 @@ export type CampusAttendanceFilter = {
     from?: Date;
     to?: Date;
     userUuid?: string;
+    username?: string;
     roomId?: string;
     world?: string;
     activeOnly?: boolean;
+    timezone?: string;
+    campusMapId?: number;
+    mapSlug?: string;
+    cursusId?: number;
+    cursusSessionId?: number;
+    search?: string;
+    minimumHours?: number;
+    onlineOnly?: boolean;
     limit: number;
     offset: number;
 };
@@ -51,7 +66,39 @@ export interface AnalyticsRepository {
     markSessionFailed(sessionId: string, reason: string, endedAt: Date): Promise<void>;
     getLiveSessions(): Promise<CampusAttendanceSession[]>;
     listSessions(filter: CampusAttendanceFilter): Promise<CampusAttendanceSession[]>;
+    streamAttendanceSessions(
+        filter: Omit<CampusAttendanceFilter, "limit" | "offset">
+    ): AsyncIterable<CampusAttendanceSession>;
     listDailyAttendance(filter: CampusAttendanceFilter): Promise<CampusDailyAttendance[]>;
+    streamAttendanceReport(
+        filter: Omit<CampusAttendanceFilter, "limit" | "offset">
+    ): AsyncIterable<CampusDailyAttendance>;
+    listUserAttendanceSummaries(
+        filter: CampusAttendanceFilter
+    ): Promise<{ items: UserAttendanceSummary[]; total: number }>;
+    getUserAttendanceCalendar(input: {
+        userUuid: string;
+        month: string;
+        timezone: string;
+        campusMapId?: number;
+        mapSlug?: string;
+        cursusId?: number;
+        cursusSessionId?: number;
+    }): Promise<UserAttendanceCalendar>;
+    getUserAttendanceDay(input: {
+        userUuid: string;
+        date: string;
+        timezone: string;
+        campusMapId?: number;
+        mapSlug?: string;
+        cursusId?: number;
+        cursusSessionId?: number;
+    }): Promise<UserAttendanceDayDetail>;
+    getAttendanceDashboard(filter: CampusAttendanceFilter): Promise<AttendanceDashboard>;
+    getAttendanceByMap(filter: CampusAttendanceFilter): Promise<MapAttendanceSummary[]>;
+    getAttendanceByCursusSession(filter: CampusAttendanceFilter): Promise<CursusSessionAttendanceSummary[]>;
+    recalculateUserDates(userUuid: string, dates: string[], timezone: string): Promise<void>;
+    finalizeStaleSessions(now: Date): Promise<number>;
     assignTag(tag: CampusUserTag): Promise<void>;
     revokeTag(userUuid: string, tag: string, revokedBy?: string): Promise<void>;
     getActiveTags(userUuid: string): Promise<string[]>;

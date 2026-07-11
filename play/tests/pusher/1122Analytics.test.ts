@@ -27,6 +27,8 @@ function socketData(overrides: Partial<SocketData> = {}): SocketData {
         token: "",
         roomId: "room-1",
         userUuid: "user-1",
+        username: "ada-git",
+        email: "ada@example.test",
         isLogged: true,
         ipAddress: "127.0.0.1",
         name: "Ada",
@@ -97,6 +99,17 @@ describe("1122 virtual campus analytics", () => {
 
         const sessionId = await attendanceSessionService.startSession(data, { userAgent: "vitest" });
         attendanceSessionService.markJoined(sessionId);
+        await vi.waitFor(async () => {
+            const sessions = await analyticsRepository.listSessions({
+                userUuid: "attendance-user",
+                limit: 10,
+                offset: 0,
+            });
+            expect(sessions[0]?.joinStatus).toBe("connected");
+        });
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 5);
+        });
         attendanceSessionService.closeSession(sessionId, "test_closed");
 
         await vi.waitFor(async () => {
@@ -106,6 +119,8 @@ describe("1122 virtual campus analytics", () => {
                 offset: 0,
             });
             expect(sessions[0]?.joinStatus).toBe("closed");
+            expect(sessions[0]?.username).toBe("ada-git");
+            expect(sessions[0]?.email).toBe("ada@example.test");
             expect(sessions[0]?.durationSeconds).toBeGreaterThanOrEqual(0);
             const daily = await analyticsRepository.listDailyAttendance({
                 userUuid: "attendance-user",
@@ -114,7 +129,494 @@ describe("1122 virtual campus analytics", () => {
             });
             expect(daily).toHaveLength(1);
             expect(daily[0].sessionsCount).toBe(1);
+            expect(daily[0].username).toBe("ada-git");
         });
+    });
+
+    it("rejects authenticated attendance when the OAuth user ID is missing", async () => {
+        const { attendanceSessionService } = await import("../../src/pusher/1122/analytics/AttendanceSessionService");
+        const { analyticsRepository } = await import("../../src/pusher/1122/db/Database");
+        const data = socketData({ userUuid: "", username: "username-only" });
+
+        await expect(attendanceSessionService.startSession(data, { userAgent: "vitest" })).rejects.toThrow(
+            "ATTENDANCE_OAUTH_USER_ID_MISSING"
+        );
+
+        const sessions = await analyticsRepository.listSessions({ username: "username-only", limit: 10, offset: 0 });
+        expect(sessions).toHaveLength(0);
+    });
+
+    it("stores username as a display snapshot while grouping by OAuth user ID", async () => {
+        const { attendanceSessionService } = await import("../../src/pusher/1122/analytics/AttendanceSessionService");
+        const { analyticsRepository } = await import("../../src/pusher/1122/db/Database");
+        const data = socketData({ userUuid: "username-user", username: "trusted-git", name: "Mutable Player" });
+
+        const sessionId = await attendanceSessionService.startSession(data, { userAgent: "vitest" });
+        attendanceSessionService.markJoined(sessionId);
+        await vi.waitFor(async () => {
+            const sessions = await analyticsRepository.listSessions({
+                userUuid: "username-user",
+                limit: 10,
+                offset: 0,
+            });
+            expect(sessions[0]?.joinStatus).toBe("connected");
+        });
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 5);
+        });
+        attendanceSessionService.closeSession(sessionId, "test_closed");
+
+        await vi.waitFor(async () => {
+            const daily = await analyticsRepository.listDailyAttendance({
+                username: "trusted-git",
+                limit: 10,
+                offset: 0,
+            });
+            expect(daily[0]?.username).toBe("trusted-git");
+            expect(daily[0]?.displayName).toBe("Mutable Player");
+        });
+    });
+
+    it("keeps two OAuth users with the same username separate", async () => {
+        const { InMemoryAnalyticsRepository } = await import(
+            "../../src/pusher/1122/db/repositories/InMemoryAnalyticsRepository"
+        );
+        const repository = new InMemoryAnalyticsRepository();
+
+        await Promise.all(
+            ["oauth-user-a", "oauth-user-b"].map(async (userUuid, index) => {
+                const startedAt = new Date(`2026-07-10T0${8 + index}:00:00.000Z`);
+                await repository.startSession({
+                    sessionId: `00000000-0000-0000-0000-00000000004${index}`,
+                    userUuid,
+                    username: "shared-login",
+                    displayName: "Shared Login",
+                    roomId: "room-1",
+                    roomName: "Main",
+                    world: "world-1",
+                    startedAt,
+                    connectedAt: startedAt,
+                    endedAt: new Date(startedAt.getTime() + 1800_000),
+                    durationSeconds: 1800,
+                    joinStatus: "closed",
+                    isDuplicateConnection: false,
+                    cameraInitialState: false,
+                    microphoneInitialState: false,
+                    lastCameraState: false,
+                    lastMicrophoneState: false,
+                    availabilityStatus: AvailabilityStatus.ONLINE,
+                    ipHash: "",
+                    userAgentHash: "",
+                    tags: [],
+                    staffBadgeEnabled: false,
+                    lastSeenAt: new Date(startedAt.getTime() + 1800_000),
+                });
+            })
+        );
+
+        const summaries = await repository.listUserAttendanceSummaries({
+            search: "shared-login",
+            limit: 10,
+            offset: 0,
+        });
+        expect(summaries.items.map((item) => item.userUuid).sort()).toEqual(["oauth-user-a", "oauth-user-b"]);
+    });
+
+    it("does not count failed joins as attendance", async () => {
+        const { attendanceSessionService } = await import("../../src/pusher/1122/analytics/AttendanceSessionService");
+        const { analyticsRepository } = await import("../../src/pusher/1122/db/Database");
+        const data = socketData({ userUuid: "failed-user" });
+
+        const sessionId = await attendanceSessionService.startSession(data, { userAgent: "vitest" });
+        attendanceSessionService.markFailed(sessionId, "join_room_failed");
+
+        await vi.waitFor(async () => {
+            const daily = await analyticsRepository.listDailyAttendance({
+                userUuid: "failed-user",
+                limit: 10,
+                offset: 0,
+            });
+            expect(daily).toHaveLength(0);
+        });
+    });
+
+    it("merges overlapping tabs into unique connected time", async () => {
+        const { InMemoryAnalyticsRepository } = await import(
+            "../../src/pusher/1122/db/repositories/InMemoryAnalyticsRepository"
+        );
+        const repository = new InMemoryAnalyticsRepository();
+        const base = socketData({ userUuid: "overlap-user", username: "overlap" });
+        const start = new Date("2026-07-10T05:00:00.000Z");
+        const end = new Date("2026-07-10T06:00:00.000Z");
+
+        await repository.startSession({
+            sessionId: "00000000-0000-0000-0000-000000000001",
+            userUuid: base.userUuid,
+            username: base.username,
+            email: base.email,
+            displayName: base.name,
+            roomId: base.roomId,
+            roomName: base.roomName,
+            world: base.world,
+            startedAt: start,
+            connectedAt: start,
+            endedAt: end,
+            durationSeconds: 3600,
+            joinStatus: "closed",
+            isDuplicateConnection: false,
+            cameraInitialState: false,
+            microphoneInitialState: false,
+            lastCameraState: false,
+            lastMicrophoneState: false,
+            availabilityStatus: AvailabilityStatus.ONLINE,
+            ipHash: "",
+            userAgentHash: "",
+            tags: [],
+            staffBadgeEnabled: false,
+            lastSeenAt: end,
+        });
+        await repository.startSession({
+            sessionId: "00000000-0000-0000-0000-000000000002",
+            userUuid: base.userUuid,
+            username: base.username,
+            email: base.email,
+            displayName: base.name,
+            roomId: "room-2",
+            roomName: "Second",
+            world: base.world,
+            startedAt: new Date("2026-07-10T05:15:00.000Z"),
+            connectedAt: new Date("2026-07-10T05:15:00.000Z"),
+            endedAt: new Date("2026-07-10T05:45:00.000Z"),
+            durationSeconds: 1800,
+            joinStatus: "closed",
+            isDuplicateConnection: false,
+            cameraInitialState: false,
+            microphoneInitialState: false,
+            lastCameraState: false,
+            lastMicrophoneState: false,
+            availabilityStatus: AvailabilityStatus.ONLINE,
+            ipHash: "",
+            userAgentHash: "",
+            tags: [],
+            staffBadgeEnabled: false,
+            lastSeenAt: end,
+        });
+
+        const daily = await repository.listDailyAttendance({ userUuid: "overlap-user", limit: 10, offset: 0 });
+        expect(daily).toHaveLength(1);
+        expect(daily[0].sessionsCount).toBe(2);
+        expect(daily[0].totalDurationSeconds).toBe(3600);
+    });
+
+    it("groups username changes by OAuth user ID", async () => {
+        const { InMemoryAnalyticsRepository } = await import(
+            "../../src/pusher/1122/db/repositories/InMemoryAnalyticsRepository"
+        );
+        const repository = new InMemoryAnalyticsRepository();
+        const firstStart = new Date("2026-07-10T08:00:00.000Z");
+        const secondStart = new Date("2026-07-10T10:00:00.000Z");
+
+        await Promise.all(
+            (
+                [
+                    ["00000000-0000-0000-0000-000000000011", "old-name", firstStart],
+                    ["00000000-0000-0000-0000-000000000012", "new-name", secondStart],
+                ] as const
+            ).map(async ([sessionId, username, start]) => {
+                await repository.startSession({
+                    sessionId,
+                    userUuid: "stable-oauth-id",
+                    username,
+                    email: "stable@example.test",
+                    displayName: username,
+                    roomId: "room-1",
+                    roomName: "Main",
+                    world: "world-1",
+                    startedAt: start,
+                    connectedAt: start,
+                    endedAt: new Date(start.getTime() + 1800_000),
+                    durationSeconds: 1800,
+                    joinStatus: "closed",
+                    isDuplicateConnection: false,
+                    cameraInitialState: false,
+                    microphoneInitialState: false,
+                    lastCameraState: false,
+                    lastMicrophoneState: false,
+                    availabilityStatus: AvailabilityStatus.ONLINE,
+                    ipHash: "",
+                    userAgentHash: "",
+                    tags: [],
+                    staffBadgeEnabled: false,
+                    lastSeenAt: new Date(start.getTime() + 1800_000),
+                });
+            })
+        );
+
+        const summaries = await repository.listUserAttendanceSummaries({
+            userUuid: "stable-oauth-id",
+            limit: 10,
+            offset: 0,
+        });
+        expect(summaries.total).toBe(1);
+        expect(summaries.items[0]).toMatchObject({
+            userUuid: "stable-oauth-id",
+            daysAttended: 1,
+            totalConnectedSeconds: 3600,
+        });
+    });
+
+    it("does not double-count partially overlapping concurrent sessions", async () => {
+        const { InMemoryAnalyticsRepository } = await import(
+            "../../src/pusher/1122/db/repositories/InMemoryAnalyticsRepository"
+        );
+        const repository = new InMemoryAnalyticsRepository();
+        const windows = [
+            ["00000000-0000-0000-0000-000000000021", "2026-07-10T09:00:00.000Z", "2026-07-10T10:00:00.000Z"],
+            ["00000000-0000-0000-0000-000000000022", "2026-07-10T09:30:00.000Z", "2026-07-10T10:30:00.000Z"],
+        ] as const;
+
+        await Promise.all(
+            windows.map(async ([sessionId, startIso, endIso]) => {
+                await repository.startSession({
+                    sessionId,
+                    userUuid: "concurrent-user",
+                    username: "concurrent",
+                    displayName: "Concurrent",
+                    roomId: "room-1",
+                    roomName: "Main",
+                    world: "world-1",
+                    startedAt: new Date(startIso),
+                    connectedAt: new Date(startIso),
+                    endedAt: new Date(endIso),
+                    durationSeconds: 3600,
+                    joinStatus: "closed",
+                    isDuplicateConnection: false,
+                    cameraInitialState: false,
+                    microphoneInitialState: false,
+                    lastCameraState: false,
+                    lastMicrophoneState: false,
+                    availabilityStatus: AvailabilityStatus.ONLINE,
+                    ipHash: "",
+                    userAgentHash: "",
+                    tags: [],
+                    staffBadgeEnabled: false,
+                    lastSeenAt: new Date(endIso),
+                });
+            })
+        );
+
+        const daily = await repository.listDailyAttendance({
+            userUuid: "concurrent-user",
+            timezone: "UTC",
+            limit: 10,
+            offset: 0,
+        });
+        expect(daily[0]).toMatchObject({
+            sessionsCount: 2,
+            totalDurationSeconds: 5400,
+        });
+    });
+
+    it("expires stale sessions at last heartbeat and is idempotent", async () => {
+        const { InMemoryAnalyticsRepository } = await import(
+            "../../src/pusher/1122/db/repositories/InMemoryAnalyticsRepository"
+        );
+        const repository = new InMemoryAnalyticsRepository();
+        await repository.startSession({
+            sessionId: "00000000-0000-0000-0000-000000000031",
+            userUuid: "stale-user",
+            username: "stale",
+            displayName: "Stale",
+            roomId: "room-1",
+            roomName: "Main",
+            world: "world-1",
+            startedAt: new Date("2026-07-10T08:00:00.000Z"),
+            connectedAt: new Date("2026-07-10T08:00:00.000Z"),
+            joinStatus: "connected",
+            isDuplicateConnection: false,
+            cameraInitialState: false,
+            microphoneInitialState: false,
+            lastCameraState: false,
+            lastMicrophoneState: false,
+            availabilityStatus: AvailabilityStatus.ONLINE,
+            ipHash: "",
+            userAgentHash: "",
+            tags: [],
+            staffBadgeEnabled: false,
+            lastSeenAt: new Date("2026-07-10T08:02:00.000Z"),
+            lastHeartbeatAt: new Date("2026-07-10T08:02:00.000Z"),
+        });
+
+        await expect(repository.finalizeStaleSessions(new Date("2026-07-10T08:06:00.000Z"))).resolves.toBe(1);
+        await expect(repository.finalizeStaleSessions(new Date("2026-07-10T08:10:00.000Z"))).resolves.toBe(0);
+
+        const sessions = await repository.listSessions({ userUuid: "stale-user", limit: 10, offset: 0 });
+        expect(sessions[0]).toMatchObject({
+            joinStatus: "expired",
+            endedAt: new Date("2026-07-10T08:02:00.000Z"),
+            durationSeconds: 120,
+        });
+    });
+
+    it("splits cross-midnight sessions by Dubai local date", async () => {
+        const { InMemoryAnalyticsRepository } = await import(
+            "../../src/pusher/1122/db/repositories/InMemoryAnalyticsRepository"
+        );
+        const repository = new InMemoryAnalyticsRepository();
+        const start = new Date("2026-07-10T19:30:00.000Z");
+        const end = new Date("2026-07-10T20:30:00.000Z");
+
+        await repository.startSession({
+            sessionId: "00000000-0000-0000-0000-000000000003",
+            userUuid: "midnight-user",
+            username: "midnight",
+            email: "midnight@example.test",
+            displayName: "Midnight",
+            roomId: "room-1",
+            roomName: "Main",
+            world: "world-1",
+            startedAt: start,
+            connectedAt: start,
+            endedAt: end,
+            durationSeconds: 3600,
+            joinStatus: "closed",
+            isDuplicateConnection: false,
+            cameraInitialState: false,
+            microphoneInitialState: false,
+            lastCameraState: false,
+            lastMicrophoneState: false,
+            availabilityStatus: AvailabilityStatus.ONLINE,
+            ipHash: "",
+            userAgentHash: "",
+            tags: [],
+            staffBadgeEnabled: false,
+            lastSeenAt: end,
+        });
+
+        const daily = await repository.listDailyAttendance({
+            userUuid: "midnight-user",
+            timezone: "Asia/Dubai",
+            limit: 10,
+            offset: 0,
+        });
+        expect(daily.map((row) => [row.date, row.totalDurationSeconds])).toEqual([
+            ["2026-07-11", 1800],
+            ["2026-07-10", 1800],
+        ]);
+    });
+
+    it("applies dimension filters before calendar and dashboard aggregates", async () => {
+        const { InMemoryAnalyticsRepository } = await import(
+            "../../src/pusher/1122/db/repositories/InMemoryAnalyticsRepository"
+        );
+        const repository = new InMemoryAnalyticsRepository();
+        const baseSession = {
+            userUuid: "filtered-user",
+            username: "filtered",
+            email: "filtered@example.test",
+            displayName: "Filtered User",
+            roomId: "room-1",
+            roomName: "Main",
+            world: "world-1",
+            cursusId: 7,
+            cursusName: "Core",
+            cursusSessionId: 70,
+            cursusSessionName: "Core July",
+            joinStatus: "closed" as const,
+            isDuplicateConnection: false,
+            cameraInitialState: false,
+            microphoneInitialState: false,
+            lastCameraState: false,
+            lastMicrophoneState: false,
+            availabilityStatus: AvailabilityStatus.ONLINE,
+            ipHash: "",
+            userAgentHash: "",
+            tags: [],
+            staffBadgeEnabled: false,
+        };
+
+        await repository.startSession({
+            ...baseSession,
+            sessionId: "00000000-0000-0000-0000-000000000101",
+            campusMapId: 10,
+            mapSlug: "map-a",
+            mapName: "Map A",
+            startedAt: new Date("2026-07-10T08:00:00.000Z"),
+            connectedAt: new Date("2026-07-10T08:00:00.000Z"),
+            endedAt: new Date("2026-07-10T09:00:00.000Z"),
+            durationSeconds: 3600,
+            lastSeenAt: new Date("2026-07-10T09:00:00.000Z"),
+        });
+        await repository.startSession({
+            ...baseSession,
+            sessionId: "00000000-0000-0000-0000-000000000102",
+            campusMapId: 20,
+            mapSlug: "map-b",
+            mapName: "Map B",
+            startedAt: new Date("2026-07-10T08:30:00.000Z"),
+            connectedAt: new Date("2026-07-10T08:30:00.000Z"),
+            endedAt: new Date("2026-07-10T09:30:00.000Z"),
+            durationSeconds: 3600,
+            lastSeenAt: new Date("2026-07-10T09:30:00.000Z"),
+        });
+        await repository.addInteractionEvents([
+            {
+                eventId: "00000000-0000-0000-0000-000000000201",
+                eventType: "followRequestMessage",
+                eventCategory: "social",
+                actorUserUuid: "filtered-user",
+                actorDisplayName: "Filtered User",
+                roomId: "room-1",
+                roomName: "Main",
+                world: "world-1",
+                occurredAt: new Date("2026-07-10T08:40:00.000Z"),
+            },
+            {
+                eventId: "00000000-0000-0000-0000-000000000202",
+                eventType: "chatMessage",
+                eventCategory: "chat",
+                actorUserUuid: "filtered-user",
+                actorDisplayName: "Filtered User",
+                roomId: "room-1",
+                roomName: "Main",
+                world: "world-1",
+                occurredAt: new Date("2026-07-10T09:10:00.000Z"),
+            },
+        ]);
+
+        const unfilteredCalendar = await repository.getUserAttendanceCalendar({
+            userUuid: "filtered-user",
+            month: "2026-07",
+            timezone: "UTC",
+        });
+        const filteredCalendar = await repository.getUserAttendanceCalendar({
+            userUuid: "filtered-user",
+            month: "2026-07",
+            timezone: "UTC",
+            campusMapId: 10,
+        });
+        expect(unfilteredCalendar.days[0]?.connectedSeconds).toBe(5400);
+        expect(filteredCalendar.days[0]?.connectedSeconds).toBe(3600);
+        expect(filteredCalendar.days[0]?.maps).toEqual([
+            expect.objectContaining({ campusMapId: 10, connectedSeconds: 3600 }),
+        ]);
+
+        const dashboard = await repository.getAttendanceDashboard({
+            from: new Date("2026-07-10T00:00:00.000Z"),
+            to: new Date("2026-07-11T00:00:00.000Z"),
+            campusMapId: 10,
+            timezone: "UTC",
+            limit: 10,
+            offset: 0,
+        });
+        expect(dashboard.peakConcurrentUsers).toBe(1);
+        expect(dashboard.totalInteractions).toBe(1);
+        expect(dashboard.dailyTrend[0]).toMatchObject({ interactions: 1, connectedSeconds: 3600 });
+        expect(dashboard.activityTimeline).toEqual([
+            expect.objectContaining({ eventType: "followRequestMessage", count: 1 }),
+        ]);
+        expect(dashboard.maps[0]).toMatchObject({ campusMapId: 10, interactionCount: 1 });
+        expect(dashboard.cursusSessions[0]).toMatchObject({ cursusSessionId: 70, interactionCount: 1 });
     });
 
     it("merges OAuth tags with admin-assigned tags", async () => {

@@ -1,17 +1,26 @@
 import type { AvailabilityStatus } from "@workadventure/messages";
 
-export type CampusJoinStatus = "started" | "connected" | "failed" | "closed";
+export type CampusJoinStatus = "started" | "connected" | "failed" | "closed" | "expired";
 
 export type CampusAttendanceSession = {
     sessionId: string;
     userUuid: string;
+    username: string;
     email?: string;
     displayName: string;
     roomId: string;
     roomName: string;
     world: string;
+    campusMapId?: number;
+    mapSlug?: string;
+    mapName?: string;
+    cursusId?: number;
+    cursusName?: string;
+    cursusSessionId?: number;
+    cursusSessionName?: string;
     tabId?: string;
     startedAt: Date;
+    connectedAt?: Date;
     endedAt?: Date;
     durationSeconds?: number;
     closeReason?: string;
@@ -27,14 +36,22 @@ export type CampusAttendanceSession = {
     tags: string[];
     staffBadgeEnabled: boolean;
     lastSeenAt: Date;
+    lastHeartbeatAt?: Date;
+    identitySource?: string;
+    dimensionSource?: string;
     position?: { x: number; y: number };
 };
 
 export type CampusKnownUser = {
     userUuid: string;
+    username: string;
     email?: string;
     displayName: string;
     avatarName?: string;
+    cursusId?: number;
+    cursusSessionId?: number;
+    cursusName?: string;
+    cursusSessionName?: string;
     firstSeenAt: Date;
     lastSeenAt: Date;
     lastRoomId?: string;
@@ -76,16 +93,132 @@ export type CampusInteractionEvent = {
 
 export type CampusDailyAttendance = {
     date: string;
+    timezone?: string;
     userUuid: string;
+    username?: string;
     email?: string;
     displayName: string;
-    world: string;
-    roomId: string;
+    world?: string;
+    roomId?: string;
     sessionsCount: number;
+    mapCount?: number;
+    cursusSessionCount?: number;
     totalDurationSeconds: number;
     firstJoinAt: Date;
     lastLeaveAt?: Date;
     activeMinutes: number;
+};
+
+export type UserAttendanceSummary = {
+    userUuid: string;
+    username: string;
+    email?: string;
+    displayName?: string;
+    cursusSessionName?: string;
+    daysAttended: number;
+    totalConnectedSeconds: number;
+    averageDailySeconds: number;
+    firstAttendanceAt?: Date;
+    lastAttendanceAt?: Date;
+    currentlyOnline: boolean;
+};
+
+export type UserAttendanceCalendar = {
+    user: {
+        userUuid: string;
+        username: string;
+        email?: string;
+        displayName?: string;
+    };
+    month: string;
+    timezone: string;
+    summary: {
+        daysAttended: number;
+        totalConnectedSeconds: number;
+        averageDailySeconds: number;
+    };
+    days: Array<{
+        date: string;
+        connectedSeconds: number;
+        hours: number;
+        sessionCount: number;
+        firstConnectedAt?: Date;
+        lastDisconnectedAt?: Date;
+        maps: Array<{
+            campusMapId?: number;
+            mapSlug?: string;
+            mapName?: string;
+            connectedSeconds: number;
+        }>;
+    }>;
+};
+
+export type UserAttendanceDayDetail = {
+    date: string;
+    timezone: string;
+    userUuid: string;
+    username: string;
+    connectedSeconds: number;
+    intervals: Array<{ start: Date; end: Date; connectedSeconds: number }>;
+    sessions: CampusAttendanceSession[];
+    maps: Array<{ campusMapId?: number; mapSlug?: string; mapName?: string; connectedSeconds: number }>;
+    cursusSessions: Array<{ cursusSessionId?: number; cursusSessionName?: string; connectedSeconds: number }>;
+    interactionCount: number;
+    hasOpenSession: boolean;
+};
+
+export type MapAttendanceSummary = {
+    campusMapId?: number;
+    mapSlug?: string;
+    mapName?: string;
+    uniqueAttendees: number;
+    activeUsersNow: number;
+    connectedSeconds: number;
+    connectedHours: number;
+    sessionCount: number;
+    averageHoursPerAttendee: number;
+    interactionCount: number;
+    firstActivityAt?: Date;
+    lastActivityAt?: Date;
+};
+
+export type CursusSessionAttendanceSummary = {
+    cursusId?: number;
+    cursusName?: string;
+    cursusSessionId?: number;
+    cursusSessionName?: string;
+    campusMapId?: number;
+    mapName?: string;
+    uniqueAttendees: number;
+    activeUsersNow: number;
+    connectedSeconds: number;
+    connectedHours: number;
+    averageDailyAttendance: number;
+    sessionCount: number;
+    interactionCount: number;
+};
+
+export type AttendanceDashboard = {
+    uniqueAttendees: number;
+    connectedHours: number;
+    activeUsersNow: number;
+    attendanceDays: number;
+    averageHoursPerAttendee: number;
+    medianHoursPerAttendee: number;
+    peakConcurrentUsers: number;
+    totalSessions: number;
+    totalInteractions: number;
+    dailyTrend: Array<{
+        date: string;
+        uniqueAttendees: number;
+        connectedSeconds: number;
+        sessions: number;
+        interactions: number;
+    }>;
+    maps: MapAttendanceSummary[];
+    cursusSessions: CursusSessionAttendanceSummary[];
+    topUsers: UserAttendanceSummary[];
+    activityTimeline: Array<{ occurredAt: Date; eventType: string; count: number }>;
 };
 
 export type CampusDashboardSummary = {

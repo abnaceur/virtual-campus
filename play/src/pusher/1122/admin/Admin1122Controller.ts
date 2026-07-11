@@ -1,4 +1,5 @@
-import type { Application, Request } from "express";
+import { once } from "events";
+import type { Application, NextFunction, Request, Response } from "express";
 import express from "express";
 import { analyticsRepository } from "../db/Database";
 import { userTagService } from "../tags/UserTagService";
@@ -22,6 +23,46 @@ function paging(req: Request): { limit: number; offset: number } {
         limit: Number.isFinite(limit) ? limit : 100,
         offset: Number.isFinite(offset) ? offset : 0,
     };
+}
+
+function parseNumber(value: unknown): number | undefined {
+    if (typeof value !== "string" || value.length === 0) {
+        return undefined;
+    }
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+async function writeResponseChunk(res: Response, chunk: string | Buffer): Promise<void> {
+    if (!res.write(chunk)) {
+        await once(res, "drain");
+    }
+}
+
+function attendanceFilter(req: Request) {
+    return {
+        from: parseDate(req.query.from),
+        to: parseDate(req.query.to),
+        userUuid: typeof req.query.userUuid === "string" ? req.query.userUuid : undefined,
+        username: typeof req.query.username === "string" ? req.query.username : undefined,
+        search: typeof req.query.search === "string" ? req.query.search : undefined,
+        roomId: typeof req.query.roomId === "string" ? req.query.roomId : undefined,
+        world: typeof req.query.world === "string" ? req.query.world : undefined,
+        timezone: typeof req.query.timezone === "string" ? req.query.timezone : undefined,
+        campusMapId: parseNumber(req.query.mapId ?? req.query.campusMapId),
+        mapSlug: typeof req.query.mapSlug === "string" ? req.query.mapSlug : undefined,
+        cursusId: parseNumber(req.query.cursusId),
+        cursusSessionId: parseNumber(req.query.cursusSessionId),
+        minimumHours: parseNumber(req.query.minimumHours),
+        onlineOnly: req.query.onlineOnly === "true",
+        ...paging(req),
+    };
+}
+
+function handleAdminApiError(error: unknown, _req: Request, res: Response, _next: NextFunction): void {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("1122 admin API error:", message);
+    res.status(500).json({ error: "CAMPUS_ADMIN_API_ERROR" });
 }
 
 export class Admin1122Controller {
@@ -220,17 +261,181 @@ export class Admin1122Controller {
             }
         });
 
+        router.get("/attendance/users", async (req, res, next) => {
+            try {
+                const result = await analyticsRepository.listUserAttendanceSummaries(attendanceFilter(req));
+                res.json({
+                    ...result,
+                    items: result.items.map((item) => ({
+                        ...item,
+                        userId: item.userUuid,
+                        attendanceDays: item.daysAttended,
+                        totalDurationSeconds: item.totalConnectedSeconds,
+                        firstConnectionAt: item.firstAttendanceAt,
+                        lastActivityAt: item.lastAttendanceAt,
+                    })),
+                });
+            } catch (error) {
+                next(error);
+            }
+        });
+
+        router.get("/attendance/users/:userUuid", async (req, res, next) => {
+            try {
+                const timezone = typeof req.query.timezone === "string" ? req.query.timezone : "Asia/Dubai";
+                const user = await analyticsRepository.getUser(req.params.userUuid);
+                const [summary, days, sessions] = await Promise.all([
+                    analyticsRepository.listUserAttendanceSummaries({
+                        ...attendanceFilter(req),
+                        userUuid: req.params.userUuid,
+                        timezone,
+                        limit: 1,
+                        offset: 0,
+                    }),
+                    analyticsRepository.listDailyAttendance({
+                        ...attendanceFilter(req),
+                        userUuid: req.params.userUuid,
+                        timezone,
+                        limit: 1000,
+                        offset: 0,
+                    }),
+                    analyticsRepository.listSessions({
+                        userUuid: req.params.userUuid,
+                        limit: 1000,
+                        offset: 0,
+                    }),
+                ]);
+                const totalDurationSeconds = days.reduce((sum, day) => sum + day.totalDurationSeconds, 0);
+                res.json({
+                    user: user
+                        ? { ...user, userId: user.userUuid }
+                        : { userId: req.params.userUuid, userUuid: req.params.userUuid },
+                    summary: summary.items[0] ?? null,
+                    totalDurationSeconds,
+                    days,
+                    sessions,
+                    maps: Array.from(
+                        new Set(sessions.map((session) => session.mapSlug ?? session.mapName ?? session.roomId))
+                    ),
+                    cursusSession: user?.cursusSessionId
+                        ? { cursusSessionId: user.cursusSessionId, cursusSessionName: user.cursusSessionName }
+                        : undefined,
+                    firstAttendanceAt: summary.items[0]?.firstAttendanceAt,
+                    lastAttendanceAt: summary.items[0]?.lastAttendanceAt,
+                    hasActiveSession: sessions.some((session) => !session.endedAt),
+                });
+            } catch (error) {
+                next(error);
+            }
+        });
+
+        router.get("/attendance/users/:userUuid/days", async (req, res, next) => {
+            try {
+                res.json(
+                    await analyticsRepository.listDailyAttendance({
+                        ...attendanceFilter(req),
+                        userUuid: req.params.userUuid,
+                        timezone: typeof req.query.timezone === "string" ? req.query.timezone : "Asia/Dubai",
+                    })
+                );
+            } catch (error) {
+                next(error);
+            }
+        });
+
+        router.get("/attendance/users/:userUuid/sessions", async (req, res, next) => {
+            try {
+                res.json({
+                    items: await analyticsRepository.listSessions({
+                        ...attendanceFilter(req),
+                        userUuid: req.params.userUuid,
+                    }),
+                });
+            } catch (error) {
+                next(error);
+            }
+        });
+
+        router.get("/attendance/users/:userUuid/calendar", async (req, res, next) => {
+            try {
+                const month =
+                    typeof req.query.month === "string" && /^\d{4}-\d{2}$/.test(req.query.month)
+                        ? req.query.month
+                        : new Date().toISOString().slice(0, 7);
+                res.json(
+                    await analyticsRepository.getUserAttendanceCalendar({
+                        userUuid: req.params.userUuid,
+                        month,
+                        timezone: typeof req.query.timezone === "string" ? req.query.timezone : "Asia/Dubai",
+                        campusMapId: parseNumber(req.query.mapId ?? req.query.campusMapId),
+                        mapSlug: typeof req.query.mapSlug === "string" ? req.query.mapSlug : undefined,
+                        cursusId: parseNumber(req.query.cursusId),
+                        cursusSessionId: parseNumber(req.query.cursusSessionId),
+                    })
+                );
+            } catch (error) {
+                next(error);
+            }
+        });
+
+        router.get("/attendance/users/:userUuid/days/:date", async (req, res, next) => {
+            try {
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(req.params.date)) {
+                    res.status(400).json({ error: "Invalid date" });
+                    return;
+                }
+                res.json(
+                    await analyticsRepository.getUserAttendanceDay({
+                        userUuid: req.params.userUuid,
+                        date: req.params.date,
+                        timezone: typeof req.query.timezone === "string" ? req.query.timezone : "Asia/Dubai",
+                        campusMapId: parseNumber(req.query.mapId ?? req.query.campusMapId),
+                        mapSlug: typeof req.query.mapSlug === "string" ? req.query.mapSlug : undefined,
+                        cursusId: parseNumber(req.query.cursusId),
+                        cursusSessionId: parseNumber(req.query.cursusSessionId),
+                    })
+                );
+            } catch (error) {
+                next(error);
+            }
+        });
+
+        router.get("/attendance/dashboard", async (req, res, next) => {
+            try {
+                res.json(await analyticsRepository.getAttendanceDashboard(attendanceFilter(req)));
+            } catch (error) {
+                next(error);
+            }
+        });
+
+        router.get("/attendance/dashboard/maps", async (req, res, next) => {
+            try {
+                res.json({ items: await analyticsRepository.getAttendanceByMap(attendanceFilter(req)) });
+            } catch (error) {
+                next(error);
+            }
+        });
+
+        router.get("/attendance/dashboard/cursus-sessions", async (req, res, next) => {
+            try {
+                res.json({ items: await analyticsRepository.getAttendanceByCursusSession(attendanceFilter(req)) });
+            } catch (error) {
+                next(error);
+            }
+        });
+
+        router.post("/attendance/reconcile-stale", async (_req, res, next) => {
+            try {
+                res.json({ finalized: await analyticsRepository.finalizeStaleSessions(new Date()) });
+            } catch (error) {
+                next(error);
+            }
+        });
+
         router.get("/attendance/daily", async (req, res, next) => {
             try {
                 res.json({
-                    items: await analyticsRepository.listDailyAttendance({
-                        from: parseDate(req.query.from),
-                        to: parseDate(req.query.to),
-                        userUuid: typeof req.query.userUuid === "string" ? req.query.userUuid : undefined,
-                        roomId: typeof req.query.roomId === "string" ? req.query.roomId : undefined,
-                        world: typeof req.query.world === "string" ? req.query.world : undefined,
-                        ...paging(req),
-                    }),
+                    items: await analyticsRepository.listDailyAttendance(attendanceFilter(req)),
                 });
             } catch (error) {
                 next(error);
@@ -239,18 +444,83 @@ export class Admin1122Controller {
 
         router.get("/attendance/export", async (req, res, next) => {
             try {
-                const rows = await analyticsRepository.listDailyAttendance({
+                const format = req.query.format === "xlsx" ? "xlsx" : "csv";
+                const timezone = typeof req.query.timezone === "string" ? req.query.timezone : "Asia/Dubai";
+                const baseFilter = {
                     from: parseDate(req.query.from),
                     to: parseDate(req.query.to),
                     userUuid: typeof req.query.userUuid === "string" ? req.query.userUuid : undefined,
+                    username: typeof req.query.username === "string" ? req.query.username : undefined,
+                    search: typeof req.query.search === "string" ? req.query.search : undefined,
                     roomId: typeof req.query.roomId === "string" ? req.query.roomId : undefined,
                     world: typeof req.query.world === "string" ? req.query.world : undefined,
-                    limit: 10000,
-                    offset: 0,
-                });
+                    campusMapId: parseNumber(req.query.mapId ?? req.query.campusMapId),
+                    mapSlug: typeof req.query.mapSlug === "string" ? req.query.mapSlug : undefined,
+                    cursusId: parseNumber(req.query.cursusId),
+                    cursusSessionId: parseNumber(req.query.cursusSessionId),
+                    timezone,
+                };
+                const startedAt = Date.now();
+                const fromName = typeof req.query.from === "string" && req.query.from ? req.query.from : "all";
+                const toName = typeof req.query.to === "string" && req.query.to ? req.query.to : "all";
+                const filename = `1122-attendance-${fromName}-to-${toName}.${format}`;
+                let rowCount = 0;
+                const rows = analyticsRepository.streamAttendanceReport(baseFilter);
+                const sessionRows = analyticsRepository.streamAttendanceSessions(baseFilter);
+                if (format === "xlsx") {
+                    const generatedAt = new Date();
+                    res.header("content-type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+                    res.attachment(filename);
+                    const report = await admin1122ExportService.writeAttendanceDailyXlsx(
+                        rows,
+                        sessionRows,
+                        {
+                            timezone,
+                            generatedAt,
+                        },
+                        res
+                    );
+                    rowCount = report.rowCount;
+                    await analyticsRepository.addAuditLog({
+                        adminUserUuid: req.header("x-admin-user") ?? undefined,
+                        adminEmail: req.header("x-admin-email") ?? undefined,
+                        action: "ATTENDANCE_EXPORT",
+                        targetType: "attendance_report",
+                        targetId: filename,
+                        after: {
+                            filters: baseFilter,
+                            format,
+                            rowCount,
+                            generationMs: Date.now() - startedAt,
+                        },
+                        createdAt: new Date(),
+                    });
+                    res.end();
+                    return;
+                }
+
                 res.header("content-type", "text/csv");
-                res.attachment("virtual-campus-attendance.csv");
-                res.send(admin1122ExportService.attendanceDailyToCsv(rows));
+                res.attachment(filename);
+                await writeResponseChunk(res, `${admin1122ExportService.attendanceDailyCsvHeader}\n`);
+                for await (const row of rows) {
+                    await writeResponseChunk(res, `${admin1122ExportService.attendanceDailyToCsvRow(row)}\n`);
+                    rowCount += 1;
+                }
+                await analyticsRepository.addAuditLog({
+                    adminUserUuid: req.header("x-admin-user") ?? undefined,
+                    adminEmail: req.header("x-admin-email") ?? undefined,
+                    action: "ATTENDANCE_EXPORT",
+                    targetType: "attendance_report",
+                    targetId: filename,
+                    after: {
+                        filters: baseFilter,
+                        format,
+                        rowCount,
+                        generationMs: Date.now() - startedAt,
+                    },
+                    createdAt: new Date(),
+                });
+                res.end();
             } catch (error) {
                 next(error);
             }
@@ -301,6 +571,7 @@ export class Admin1122Controller {
             }
         });
 
+        router.use(handleAdminApiError);
         app.use("/api/1122/admin", router);
     }
 

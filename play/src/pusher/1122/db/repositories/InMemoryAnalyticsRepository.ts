@@ -1,11 +1,17 @@
 import type {
     CampusAdminAuditLog,
     CampusAttendanceSession,
+    AttendanceDashboard,
     CampusDailyAttendance,
     CampusDashboardSummary,
+    CursusSessionAttendanceSummary,
     CampusInteractionEvent,
     CampusKnownUser,
+    MapAttendanceSummary,
     CampusTagDefinition,
+    UserAttendanceCalendar,
+    UserAttendanceDayDetail,
+    UserAttendanceSummary,
     CampusUserTag,
 } from "../../analytics/AnalyticsTypes";
 import type {
@@ -14,6 +20,13 @@ import type {
     CampusInteractionFilter,
     CampusUserFilter,
 } from "../../analytics/AnalyticsRepository";
+import {
+    addLocalDays,
+    aggregateDailyAttendance,
+    localDateStartUtc,
+    mergeIntervals,
+    splitIntervalByLocalDate,
+} from "../../analytics/AttendanceAggregation";
 import { PREDEFINED_1122_TAGS } from "../../tags/TagDefinitions";
 
 export class InMemoryAnalyticsRepository implements AnalyticsRepository {
@@ -50,8 +63,10 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
 
     public markSessionJoined(sessionId: string): Promise<void> {
         const session = this.sessions.get(sessionId);
-        if (session && session.joinStatus !== "closed") {
+        if (session && session.joinStatus !== "closed" && session.joinStatus !== "expired") {
             session.joinStatus = "connected";
+            session.connectedAt = session.connectedAt ?? new Date();
+            session.lastHeartbeatAt = session.connectedAt;
         }
         return Promise.resolve();
     }
@@ -72,11 +87,15 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
         }
         session.endedAt = endedAt;
         session.closeReason = reason;
-        session.durationSeconds = Math.max(0, Math.floor((endedAt.getTime() - session.startedAt.getTime()) / 1000));
+        session.durationSeconds = Math.max(
+            0,
+            Math.floor((endedAt.getTime() - (session.connectedAt ?? session.startedAt).getTime()) / 1000)
+        );
         session.joinStatus = "closed";
         session.lastSeenAt = endedAt;
         return this.upsertUser({
             userUuid: session.userUuid,
+            username: session.username,
             email: session.email,
             displayName: session.displayName,
             firstSeenAt: session.startedAt,
@@ -94,8 +113,12 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
         if (!session || session.endedAt) {
             return Promise.resolve();
         }
+        session.endedAt = endedAt;
+        session.closeReason = reason;
+        session.durationSeconds = 0;
         session.joinStatus = "failed";
-        return this.closeSession(sessionId, reason, endedAt);
+        session.lastSeenAt = endedAt;
+        return Promise.resolve();
     }
 
     public getLiveSessions(): Promise<CampusAttendanceSession[]> {
@@ -106,40 +129,321 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
         return Promise.resolve(this.filterSessions(filter).slice(filter.offset, filter.offset + filter.limit));
     }
 
-    public listDailyAttendance(filter: CampusAttendanceFilter): Promise<CampusDailyAttendance[]> {
-        const grouped = new Map<string, CampusDailyAttendance>();
-        for (const session of this.filterSessions({ ...filter, activeOnly: false })) {
-            if (session.durationSeconds === undefined) {
-                continue;
-            }
-            const date = session.startedAt.toISOString().slice(0, 10);
-            const key = `${date}:${session.userUuid}:${session.world}:${session.roomId}`;
-            const existing = grouped.get(key);
-            if (!existing) {
-                grouped.set(key, {
-                    date,
-                    userUuid: session.userUuid,
-                    email: session.email,
-                    displayName: session.displayName,
-                    world: session.world,
-                    roomId: session.roomId,
-                    sessionsCount: 1,
-                    totalDurationSeconds: session.durationSeconds,
-                    firstJoinAt: session.startedAt,
-                    lastLeaveAt: session.endedAt,
-                    activeMinutes: Math.ceil(session.durationSeconds / 60),
-                });
-            } else {
-                existing.sessionsCount += 1;
-                existing.totalDurationSeconds += session.durationSeconds;
-                existing.activeMinutes = Math.ceil(existing.totalDurationSeconds / 60);
-                if (session.startedAt < existing.firstJoinAt) existing.firstJoinAt = session.startedAt;
-                if (session.endedAt && (!existing.lastLeaveAt || session.endedAt > existing.lastLeaveAt)) {
-                    existing.lastLeaveAt = session.endedAt;
-                }
+    public async *streamAttendanceSessions(
+        filter: Omit<CampusAttendanceFilter, "limit" | "offset">
+    ): AsyncIterable<CampusAttendanceSession> {
+        const pageSize = 500;
+        for (let offset = 0; ; offset += pageSize) {
+            const page = await this.listSessions({ ...filter, limit: pageSize, offset });
+            yield* page;
+            if (page.length < pageSize) {
+                break;
             }
         }
-        return Promise.resolve(Array.from(grouped.values()).slice(filter.offset, filter.offset + filter.limit));
+    }
+
+    public listDailyAttendance(filter: CampusAttendanceFilter): Promise<CampusDailyAttendance[]> {
+        const timezone = filter.timezone ?? "Asia/Dubai";
+        const search = filter.search?.toLowerCase();
+        return Promise.resolve(
+            aggregateDailyAttendance(this.filterSessions({ ...filter, activeOnly: false }), timezone)
+                .filter((row) => {
+                    if (!search) return true;
+                    return `${row.userUuid} ${row.username ?? ""} ${row.email ?? ""} ${row.displayName ?? ""}`
+                        .toLowerCase()
+                        .includes(search);
+                })
+                .slice(filter.offset, filter.offset + filter.limit)
+        );
+    }
+
+    public async *streamAttendanceReport(
+        filter: Omit<CampusAttendanceFilter, "limit" | "offset">
+    ): AsyncIterable<CampusDailyAttendance> {
+        const pageSize = 500;
+        for (let offset = 0; ; offset += pageSize) {
+            const page = await this.listDailyAttendance({ ...filter, limit: pageSize, offset });
+            yield* page;
+            if (page.length < pageSize) {
+                break;
+            }
+        }
+    }
+
+    public recalculateUserDates(_userUuid: string, _dates: string[], _timezone: string): Promise<void> {
+        return Promise.resolve();
+    }
+
+    public async listUserAttendanceSummaries(
+        filter: CampusAttendanceFilter
+    ): Promise<{ items: UserAttendanceSummary[]; total: number }> {
+        const daily = await this.listDailyAttendance({
+            ...filter,
+            limit: Number.MAX_SAFE_INTEGER,
+            offset: 0,
+            timezone: filter.timezone ?? "Asia/Dubai",
+        });
+        const liveUserUuids = new Set((await this.getLiveSessions()).map((session) => session.userUuid));
+        const grouped = new Map<string, UserAttendanceSummary>();
+
+        for (const row of daily) {
+            if (filter.minimumHours && row.totalDurationSeconds < filter.minimumHours * 3600) {
+                continue;
+            }
+            const existing = grouped.get(row.userUuid) ?? {
+                userUuid: row.userUuid,
+                username: row.username ?? row.userUuid,
+                email: row.email,
+                displayName: row.displayName,
+                daysAttended: 0,
+                totalConnectedSeconds: 0,
+                averageDailySeconds: 0,
+                firstAttendanceAt: row.firstJoinAt,
+                lastAttendanceAt: row.lastLeaveAt,
+                currentlyOnline: liveUserUuids.has(row.userUuid),
+            };
+            existing.daysAttended += 1;
+            existing.totalConnectedSeconds += row.totalDurationSeconds;
+            existing.averageDailySeconds = Math.round(existing.totalConnectedSeconds / existing.daysAttended);
+            if (!existing.firstAttendanceAt || row.firstJoinAt < existing.firstAttendanceAt)
+                existing.firstAttendanceAt = row.firstJoinAt;
+            if (row.lastLeaveAt && (!existing.lastAttendanceAt || row.lastLeaveAt > existing.lastAttendanceAt)) {
+                existing.lastAttendanceAt = row.lastLeaveAt;
+            }
+            grouped.set(row.userUuid, existing);
+        }
+
+        let items = Array.from(grouped.values());
+        if (filter.search) {
+            const search = filter.search.toLowerCase();
+            items = items.filter((item) =>
+                `${item.userUuid} ${item.username} ${item.email ?? ""} ${item.displayName ?? ""}`
+                    .toLowerCase()
+                    .includes(search)
+            );
+        }
+        if (filter.username) {
+            items = items.filter((item) => item.username.toLowerCase() === filter.username?.toLowerCase());
+        }
+        if (filter.onlineOnly) {
+            items = items.filter((item) => item.currentlyOnline);
+        }
+        items.sort((a, b) => b.totalConnectedSeconds - a.totalConnectedSeconds || a.username.localeCompare(b.username));
+        return { items: items.slice(filter.offset, filter.offset + filter.limit), total: items.length };
+    }
+
+    public async getUserAttendanceCalendar(input: {
+        userUuid: string;
+        month: string;
+        timezone: string;
+        campusMapId?: number;
+        mapSlug?: string;
+        cursusId?: number;
+        cursusSessionId?: number;
+    }): Promise<UserAttendanceCalendar> {
+        const user = (await this.getUser(input.userUuid)) ?? {
+            userUuid: input.userUuid,
+            username: input.userUuid,
+            displayName: input.userUuid,
+            firstSeenAt: new Date(),
+            lastSeenAt: new Date(),
+            source: "unknown",
+        };
+        const from = localDateStartUtc(`${input.month}-01`, input.timezone);
+        const to = localDateStartUtc(addMonth(input.month), input.timezone);
+        const sessions = this.filterSessions({
+            userUuid: input.userUuid,
+            from,
+            to,
+            campusMapId: input.campusMapId,
+            mapSlug: input.mapSlug,
+            cursusId: input.cursusId,
+            cursusSessionId: input.cursusSessionId,
+        });
+        const daily = aggregateDailyAttendance(sessions, input.timezone);
+        const days = daily.map((row) => ({
+            date: row.date,
+            connectedSeconds: row.totalDurationSeconds,
+            hours: Math.round((row.totalDurationSeconds / 3600) * 100) / 100,
+            sessionCount: row.sessionsCount,
+            firstConnectedAt: row.firstJoinAt,
+            lastDisconnectedAt: row.lastLeaveAt,
+            maps: this.mapBreakdown(sessions, row.date, input.timezone),
+        }));
+        const totalConnectedSeconds = days.reduce((sum, day) => sum + day.connectedSeconds, 0);
+        return {
+            user: {
+                userUuid: user.userUuid,
+                username: user.username,
+                email: user.email,
+                displayName: user.displayName,
+            },
+            month: input.month,
+            timezone: input.timezone,
+            summary: {
+                daysAttended: days.length,
+                totalConnectedSeconds,
+                averageDailySeconds: days.length ? Math.round(totalConnectedSeconds / days.length) : 0,
+            },
+            days,
+        };
+    }
+
+    public async getUserAttendanceDay(input: {
+        userUuid: string;
+        date: string;
+        timezone: string;
+        campusMapId?: number;
+        mapSlug?: string;
+        cursusId?: number;
+        cursusSessionId?: number;
+    }): Promise<UserAttendanceDayDetail> {
+        const start = localDateStartUtc(input.date, input.timezone);
+        const end = localDateStartUtc(addLocalDays(input.date, 1), input.timezone);
+        const sessions = this.filterSessions({
+            userUuid: input.userUuid,
+            campusMapId: input.campusMapId,
+            mapSlug: input.mapSlug,
+            cursusId: input.cursusId,
+            cursusSessionId: input.cursusSessionId,
+        }).filter((session) => sessionOverlaps(session, start, end));
+        const parts = sessions.flatMap((session) => {
+            const intervalStart = session.connectedAt ?? session.startedAt;
+            const intervalEnd = session.endedAt ?? session.lastHeartbeatAt ?? new Date();
+            return splitIntervalByLocalDate(intervalStart, intervalEnd, input.timezone)
+                .filter((part) => part.date === input.date)
+                .map((part) => ({ start: part.start, end: part.end }));
+        });
+        const intervals = mergeIntervals(parts).map((interval) => ({
+            ...interval,
+            connectedSeconds: Math.floor((interval.end.getTime() - interval.start.getTime()) / 1000),
+        }));
+        const identity = sessions[0];
+        return {
+            date: input.date,
+            timezone: input.timezone,
+            userUuid: input.userUuid,
+            username: identity?.username ?? input.userUuid,
+            connectedSeconds: intervals.reduce((sum, interval) => sum + interval.connectedSeconds, 0),
+            intervals,
+            sessions,
+            maps: this.mapBreakdown(sessions, input.date, input.timezone),
+            cursusSessions: this.cursusSessionBreakdown(sessions, input.date, input.timezone),
+            interactionCount: this.interactions.filter(
+                (event) =>
+                    event.actorUserUuid === input.userUuid &&
+                    event.occurredAt >= start &&
+                    event.occurredAt < end &&
+                    this.interactionMatchesAttendanceFilter(event, input)
+            ).length,
+            hasOpenSession: sessions.some((session) => !session.endedAt),
+        };
+    }
+
+    public async getAttendanceDashboard(filter: CampusAttendanceFilter): Promise<AttendanceDashboard> {
+        const summaries = await this.listUserAttendanceSummaries({
+            ...filter,
+            limit: Number.MAX_SAFE_INTEGER,
+            offset: 0,
+        });
+        const daily = await this.listDailyAttendance({ ...filter, limit: Number.MAX_SAFE_INTEGER, offset: 0 });
+        const totalSeconds = daily.reduce((sum, row) => sum + row.totalDurationSeconds, 0);
+        const byUserSeconds = summaries.items.map((item) => item.totalConnectedSeconds).sort((a, b) => a - b);
+        const medianSeconds = byUserSeconds.length ? byUserSeconds[Math.floor(byUserSeconds.length / 2)] : 0;
+        const interactions = this.interactions.filter(
+            (event) =>
+                this.matchesInteractionFilter(event, filter) && this.interactionMatchesAttendanceFilter(event, filter)
+        );
+        const interactionsByDate = interactions.reduce((map, event) => {
+            const date = event.occurredAt.toISOString().slice(0, 10);
+            map.set(date, (map.get(date) ?? 0) + 1);
+            return map;
+        }, new Map<string, number>());
+        const dailyTrend = Array.from(
+            daily.reduce((map, row) => {
+                const entry = map.get(row.date) ?? {
+                    date: row.date,
+                    uniqueAttendees: 0,
+                    connectedSeconds: 0,
+                    sessions: 0,
+                    interactions: 0,
+                };
+                entry.uniqueAttendees += 1;
+                entry.connectedSeconds += row.totalDurationSeconds;
+                entry.sessions += row.sessionsCount;
+                entry.interactions = interactionsByDate.get(row.date) ?? 0;
+                map.set(row.date, entry);
+                return map;
+            }, new Map<string, { date: string; uniqueAttendees: number; connectedSeconds: number; sessions: number; interactions: number }>())
+        ).map(([, value]) => value);
+        const filteredSessions = this.filterSessions({ ...filter, activeOnly: false });
+        return {
+            uniqueAttendees: summaries.total,
+            connectedHours: Math.round((totalSeconds / 3600) * 100) / 100,
+            activeUsersNow: new Set(
+                this.filterSessions({ ...filter, activeOnly: true }).map((session) => session.userUuid)
+            ).size,
+            attendanceDays: daily.length,
+            averageHoursPerAttendee: summaries.total
+                ? Math.round((totalSeconds / summaries.total / 3600) * 100) / 100
+                : 0,
+            medianHoursPerAttendee: Math.round((medianSeconds / 3600) * 100) / 100,
+            peakConcurrentUsers: peakConcurrentUsers(filteredSessions),
+            totalSessions: daily.reduce((sum, row) => sum + row.sessionsCount, 0),
+            totalInteractions: interactions.length,
+            dailyTrend,
+            maps: await this.getAttendanceByMap(filter),
+            cursusSessions: await this.getAttendanceByCursusSession(filter),
+            topUsers: summaries.items.slice(0, 10),
+            activityTimeline: Array.from(
+                interactions.reduce((map, event) => {
+                    const occurredAt = new Date(event.occurredAt);
+                    occurredAt.setUTCMinutes(0, 0, 0);
+                    const key = `${occurredAt.toISOString()}:${event.eventType}`;
+                    const entry = map.get(key) ?? { occurredAt, eventType: event.eventType, count: 0 };
+                    entry.count += 1;
+                    map.set(key, entry);
+                    return map;
+                }, new Map<string, { occurredAt: Date; eventType: string; count: number }>())
+            )
+                .map(([, entry]) => entry)
+                .sort(
+                    (a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || a.eventType.localeCompare(b.eventType)
+                ),
+        };
+    }
+
+    public async getAttendanceByMap(filter: CampusAttendanceFilter): Promise<MapAttendanceSummary[]> {
+        return this.dimensionSummary(filter, "map") as Promise<MapAttendanceSummary[]>;
+    }
+
+    public async getAttendanceByCursusSession(
+        filter: CampusAttendanceFilter
+    ): Promise<CursusSessionAttendanceSummary[]> {
+        return this.dimensionSummary(filter, "cursus") as Promise<CursusSessionAttendanceSummary[]>;
+    }
+
+    public finalizeStaleSessions(now: Date): Promise<number> {
+        let count = 0;
+        for (const session of this.sessions.values()) {
+            if (session.endedAt || !session.lastHeartbeatAt) continue;
+            const staleEnd = new Date(session.lastHeartbeatAt.getTime() + 180_000);
+            if (staleEnd <= now) {
+                session.endedAt = session.lastHeartbeatAt;
+                session.closeReason = "stale_heartbeat";
+                session.durationSeconds = Math.max(
+                    0,
+                    Math.floor(
+                        (session.lastHeartbeatAt.getTime() - (session.connectedAt ?? session.startedAt).getTime()) /
+                            1000
+                    )
+                );
+                session.joinStatus = "expired";
+                session.lastSeenAt = session.lastHeartbeatAt;
+                count += 1;
+            }
+        }
+        return Promise.resolve(count);
     }
 
     public assignTag(tag: CampusUserTag): Promise<void> {
@@ -226,7 +530,12 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
         const search = filter.search?.toLowerCase();
         const liveUserUuids = new Set((await this.getLiveSessions()).map((session) => session.userUuid));
         const users = Array.from(this.users.values()).filter((user) => {
-            if (search && !`${user.userUuid} ${user.email ?? ""} ${user.displayName}`.toLowerCase().includes(search))
+            if (
+                search &&
+                !`${user.userUuid} ${user.username} ${user.email ?? ""} ${user.displayName}`
+                    .toLowerCase()
+                    .includes(search)
+            )
                 return false;
             if (filter.onlineOnly && !liveUserUuids.has(user.userUuid)) return false;
             if (
@@ -343,22 +652,221 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
             if (filter.from && session.startedAt < filter.from) return false;
             if (filter.to && session.startedAt > filter.to) return false;
             if (filter.userUuid && session.userUuid !== filter.userUuid) return false;
+            if (filter.username && session.username.toLowerCase() !== filter.username.toLowerCase()) return false;
             if (filter.roomId && session.roomId !== filter.roomId) return false;
             if (filter.world && session.world !== filter.world) return false;
+            if (filter.campusMapId && session.campusMapId !== filter.campusMapId) return false;
+            if (filter.mapSlug && session.mapSlug !== filter.mapSlug) return false;
+            if (filter.cursusId && session.cursusId !== filter.cursusId) return false;
+            if (filter.cursusSessionId && session.cursusSessionId !== filter.cursusSessionId) return false;
             if (filter.activeOnly && session.endedAt) return false;
             return true;
         });
     }
 
-    private matchesInteractionFilter(event: CampusInteractionEvent, filter: Partial<CampusInteractionFilter>): boolean {
+    private mapBreakdown(
+        sessions: CampusAttendanceSession[],
+        date: string,
+        timezone: string
+    ): Array<{ campusMapId?: number; mapSlug?: string; mapName?: string; connectedSeconds: number }> {
+        const byMap = new Map<string, CampusAttendanceSession[]>();
+        for (const session of sessions) {
+            const key = `${session.campusMapId ?? ""}:${session.mapSlug ?? ""}`;
+            byMap.set(key, [...(byMap.get(key) ?? []), session]);
+        }
+        return Array.from(byMap.values()).flatMap((mapSessions) => {
+            const row = aggregateDailyAttendance(mapSessions, timezone).find((entry) => entry.date === date);
+            if (!row) return [];
+            const first = mapSessions[0];
+            return [
+                {
+                    campusMapId: first.campusMapId,
+                    mapSlug: first.mapSlug,
+                    mapName: first.mapName,
+                    connectedSeconds: row.totalDurationSeconds,
+                },
+            ];
+        });
+    }
+
+    private cursusSessionBreakdown(
+        sessions: CampusAttendanceSession[],
+        date: string,
+        timezone: string
+    ): Array<{ cursusSessionId?: number; cursusSessionName?: string; connectedSeconds: number }> {
+        const bySession = new Map<string, CampusAttendanceSession[]>();
+        for (const session of sessions) {
+            const key = `${session.cursusSessionId ?? ""}`;
+            bySession.set(key, [...(bySession.get(key) ?? []), session]);
+        }
+        return Array.from(bySession.values()).flatMap((cursusSessions) => {
+            const row = aggregateDailyAttendance(cursusSessions, timezone).find((entry) => entry.date === date);
+            if (!row) return [];
+            const first = cursusSessions[0];
+            return [
+                {
+                    cursusSessionId: first.cursusSessionId,
+                    cursusSessionName: first.cursusSessionName,
+                    connectedSeconds: row.totalDurationSeconds,
+                },
+            ];
+        });
+    }
+
+    private async dimensionSummary(
+        filter: CampusAttendanceFilter,
+        dimension: "map" | "cursus"
+    ): Promise<Array<MapAttendanceSummary | CursusSessionAttendanceSummary>> {
+        const sessions = this.filterSessions({ ...filter, activeOnly: false });
+        const live = await this.getLiveSessions();
+        const grouped = new Map<string, CampusAttendanceSession[]>();
+        for (const session of sessions) {
+            const key =
+                dimension === "map"
+                    ? `${session.campusMapId ?? ""}:${session.mapSlug ?? ""}`
+                    : `${session.cursusSessionId ?? ""}`;
+            grouped.set(key, [...(grouped.get(key) ?? []), session]);
+        }
+        return Array.from(grouped.values()).map((dimensionSessions) => {
+            const daily = aggregateDailyAttendance(dimensionSessions, filter.timezone ?? "Asia/Dubai");
+            const connectedSeconds = daily.reduce((sum, row) => sum + row.totalDurationSeconds, 0);
+            const attendees = new Set(dimensionSessions.map((session) => session.userUuid));
+            const first = dimensionSessions[0];
+            const activeUsersNow = new Set(
+                live
+                    .filter((session) =>
+                        dimension === "map"
+                            ? session.campusMapId === first.campusMapId && session.mapSlug === first.mapSlug
+                            : session.cursusSessionId === first.cursusSessionId
+                    )
+                    .map((session) => session.userUuid)
+            ).size;
+            if (dimension === "map") {
+                return {
+                    campusMapId: first.campusMapId,
+                    mapSlug: first.mapSlug,
+                    mapName: first.mapName,
+                    uniqueAttendees: attendees.size,
+                    activeUsersNow,
+                    connectedSeconds,
+                    connectedHours: Math.round((connectedSeconds / 3600) * 100) / 100,
+                    sessionCount: dimensionSessions.length,
+                    averageHoursPerAttendee: attendees.size
+                        ? Math.round((connectedSeconds / attendees.size / 3600) * 100) / 100
+                        : 0,
+                    interactionCount: this.interactions.filter(
+                        (event) =>
+                            this.matchesInteractionFilter(event, filter) &&
+                            this.interactionMatchesAttendanceFilter(event, {
+                                ...filter,
+                                campusMapId: first.campusMapId,
+                                mapSlug: first.mapSlug,
+                            })
+                    ).length,
+                    firstActivityAt: dimensionSessions.reduce<Date | undefined>(
+                        (min, session) => (!min || session.startedAt < min ? session.startedAt : min),
+                        undefined
+                    ),
+                    lastActivityAt: dimensionSessions.reduce<Date | undefined>(
+                        (max, session) =>
+                            !max || (session.endedAt ?? session.startedAt) > max
+                                ? session.endedAt ?? session.startedAt
+                                : max,
+                        undefined
+                    ),
+                };
+            }
+            return {
+                cursusId: first.cursusId,
+                cursusName: first.cursusName,
+                cursusSessionId: first.cursusSessionId,
+                cursusSessionName: first.cursusSessionName,
+                campusMapId: first.campusMapId,
+                mapName: first.mapName,
+                uniqueAttendees: attendees.size,
+                activeUsersNow,
+                connectedSeconds,
+                connectedHours: Math.round((connectedSeconds / 3600) * 100) / 100,
+                averageDailyAttendance: daily.length
+                    ? Math.round((daily.length / new Set(daily.map((row) => row.date)).size) * 100) / 100
+                    : 0,
+                sessionCount: dimensionSessions.length,
+                interactionCount: this.interactions.filter(
+                    (event) =>
+                        this.matchesInteractionFilter(event, filter) &&
+                        this.interactionMatchesAttendanceFilter(event, {
+                            ...filter,
+                            cursusId: first.cursusId,
+                            cursusSessionId: first.cursusSessionId,
+                        })
+                ).length,
+            };
+        });
+    }
+
+    private matchesInteractionFilter(
+        event: CampusInteractionEvent,
+        filter: Partial<CampusInteractionFilter & CampusAttendanceFilter>
+    ): boolean {
         if (filter.from && event.occurredAt < filter.from) return false;
         if (filter.to && event.occurredAt > filter.to) return false;
         if (filter.eventCategory && event.eventCategory !== filter.eventCategory) return false;
         if (filter.eventType && event.eventType !== filter.eventType) return false;
         if (filter.actorUserUuid && event.actorUserUuid !== filter.actorUserUuid) return false;
+        if (filter.userUuid && event.actorUserUuid !== filter.userUuid) return false;
         if (filter.targetUserUuid && event.targetUserUuid !== filter.targetUserUuid) return false;
         if (filter.roomId && event.roomId !== filter.roomId) return false;
         if (filter.world && event.world !== filter.world) return false;
         return true;
     }
+
+    private interactionMatchesAttendanceFilter(
+        event: CampusInteractionEvent,
+        filter: Partial<Pick<CampusAttendanceFilter, "campusMapId" | "mapSlug" | "cursusId" | "cursusSessionId">>
+    ): boolean {
+        if (!filter.campusMapId && !filter.mapSlug && !filter.cursusId && !filter.cursusSessionId) {
+            return true;
+        }
+        if (!event.actorUserUuid) {
+            return false;
+        }
+        return this.filterSessions({
+            userUuid: event.actorUserUuid,
+            campusMapId: filter.campusMapId,
+            mapSlug: filter.mapSlug,
+            cursusId: filter.cursusId,
+            cursusSessionId: filter.cursusSessionId,
+        }).some((session) => sessionOverlaps(session, event.occurredAt, new Date(event.occurredAt.getTime() + 1)));
+    }
+}
+
+function addMonth(month: string): string {
+    const [year, monthNumber] = month.split("-").map(Number);
+    return new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 7) + "-01";
+}
+
+function sessionOverlaps(session: CampusAttendanceSession, start: Date, end: Date): boolean {
+    const sessionStart = session.connectedAt ?? session.startedAt;
+    const sessionEnd = session.endedAt ?? session.lastHeartbeatAt ?? new Date();
+    return sessionStart < end && sessionEnd > start;
+}
+
+function peakConcurrentUsers(sessions: CampusAttendanceSession[]): number {
+    const events = sessions.flatMap((session) => {
+        const start = session.connectedAt ?? session.startedAt;
+        const end = session.endedAt ?? session.lastHeartbeatAt ?? new Date();
+        return end > start
+            ? [
+                  { at: start.getTime(), delta: 1 },
+                  { at: end.getTime(), delta: -1 },
+              ]
+            : [];
+    });
+    let current = 0;
+    let peak = 0;
+    for (const event of events.sort((a, b) => a.at - b.at || b.delta - a.delta)) {
+        current += event.delta;
+        peak = Math.max(peak, current);
+    }
+    return peak;
 }

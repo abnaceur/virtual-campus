@@ -10,17 +10,33 @@ export type AttendanceRequestContext = {
 
 export class AttendanceSessionService {
     private readonly sanitizer = new AnalyticsSanitizer(VC_ANALYTICS_HASH_SECRET);
+    private readonly heartbeatIntervalMs = 60_000;
 
     public async startSession(socketData: SocketData, requestContext: AttendanceRequestContext = {}): Promise<string> {
+        const attendanceUserId = String(socketData.userUuid ?? "").trim();
+        if (!attendanceUserId) {
+            console.warn("1122 analytics: ATTENDANCE_OAUTH_USER_ID_MISSING", {
+                roomId: socketData.roomId,
+                usernamePresent: Boolean(socketData.username),
+                emailPresent: Boolean(socketData.email),
+            });
+            throw new Error("ATTENDANCE_OAUTH_USER_ID_MISSING");
+        }
+        const attendanceUsername = String(socketData.username || socketData.name || "").trim() || attendanceUserId;
         const sessionId = randomUUID();
         const now = new Date();
         const liveSessions = await analyticsRepository.getLiveSessions();
 
         await analyticsRepository.upsertUser({
-            userUuid: socketData.userUuid,
-            email: socketData.isLogged ? socketData.userUuid : undefined,
+            userUuid: attendanceUserId,
+            username: attendanceUsername,
+            email: socketData.email,
             displayName: socketData.name,
             avatarName: socketData.name,
+            cursusId: socketData.cursusId,
+            cursusName: socketData.cursusName,
+            cursusSessionId: socketData.cursusSessionId,
+            cursusSessionName: socketData.cursusSessionName,
             firstSeenAt: now,
             lastSeenAt: now,
             lastRoomId: socketData.roomId,
@@ -32,12 +48,20 @@ export class AttendanceSessionService {
 
         await analyticsRepository.startSession({
             sessionId,
-            userUuid: socketData.userUuid,
-            email: socketData.isLogged ? socketData.userUuid : undefined,
+            userUuid: attendanceUserId,
+            username: attendanceUsername,
+            email: socketData.email,
             displayName: socketData.name,
             roomId: socketData.roomId,
             roomName: socketData.roomName,
             world: socketData.world,
+            campusMapId: socketData.campusMapId,
+            mapSlug: socketData.mapSlug,
+            mapName: socketData.mapName,
+            cursusId: socketData.cursusId,
+            cursusName: socketData.cursusName,
+            cursusSessionId: socketData.cursusSessionId,
+            cursusSessionName: socketData.cursusSessionName,
             tabId: socketData.tabId,
             startedAt: now,
             joinStatus: "started",
@@ -54,6 +78,9 @@ export class AttendanceSessionService {
             tags: socketData.tags,
             staffBadgeEnabled: VC_STAFF_BADGE_ENABLED && socketData.tags.includes("staff"),
             lastSeenAt: now,
+            lastHeartbeatAt: now,
+            identitySource: "oauth_user_id",
+            dimensionSource: socketData.campusMapId ? "server_context" : "unassigned",
             position: { x: socketData.position.x, y: socketData.position.y },
         });
 
@@ -72,6 +99,23 @@ export class AttendanceSessionService {
         this.detach(analyticsRepository.markSessionJoined(sessionId), "1122 analytics: failed to mark session joined");
     }
 
+    public startHeartbeat(socketData: SocketData): void {
+        if (socketData.analyticsHeartbeatInterval) {
+            clearInterval(socketData.analyticsHeartbeatInterval);
+        }
+        this.heartbeat(socketData);
+        socketData.analyticsHeartbeatInterval = setInterval(() => {
+            this.heartbeat(socketData);
+        }, this.heartbeatIntervalMs);
+    }
+
+    public stopHeartbeat(socketData: SocketData): void {
+        if (socketData.analyticsHeartbeatInterval) {
+            clearInterval(socketData.analyticsHeartbeatInterval);
+            socketData.analyticsHeartbeatInterval = undefined;
+        }
+    }
+
     public heartbeat(socketData: SocketData): void {
         if (!socketData.analyticsSessionId) return;
         const now = new Date();
@@ -82,6 +126,7 @@ export class AttendanceSessionService {
                 lastMicrophoneState: socketData.microphoneState,
                 availabilityStatus: socketData.availabilityStatus,
                 lastSeenAt: now,
+                lastHeartbeatAt: now,
                 position: { x: socketData.position.x, y: socketData.position.y },
                 tags: socketData.tags,
                 staffBadgeEnabled: VC_STAFF_BADGE_ENABLED && socketData.tags.includes("staff"),

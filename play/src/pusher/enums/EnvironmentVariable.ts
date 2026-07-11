@@ -192,6 +192,7 @@ export const VC_STAFF_BADGE_LABEL: string = env.VC_STAFF_BADGE_LABEL;
 export const VC_STAFF_BADGE_BACKGROUND: string = env.VC_STAFF_BADGE_BACKGROUND;
 export const VC_STAFF_BADGE_TEXT: string = env.VC_STAFF_BADGE_TEXT;
 export const VC_REPORT_TIMEZONE: string = env.VC_REPORT_TIMEZONE;
+export const ATTENDANCE_SESSION_STALE_AFTER_SECONDS: number = env.ATTENDANCE_SESSION_STALE_AFTER_SECONDS;
 
 // Front container:
 export const FRONT_ENVIRONMENT_VARIABLES: FrontConfigurationInterface = {

@@ -31,6 +31,8 @@ export type SocketData = {
     roomId: string;
     userId?: number; // User Id served by the back
     userUuid: string; // Admin UUID
+    username: string;
+    email?: string;
     isLogged: boolean;
     ipAddress: string;
     name: string;
@@ -62,6 +64,13 @@ export type SocketData = {
     world: string;
     currentChatRoomArea: string[];
     roomName: string;
+    campusMapId?: number;
+    mapSlug?: string;
+    mapName?: string;
+    cursusId?: number;
+    cursusName?: string;
+    cursusSessionId?: number;
+    cursusSessionName?: string;
     microphoneState: boolean;
     cameraState: boolean;
     attendeesState: boolean;
@@ -69,6 +78,7 @@ export type SocketData = {
     queryAbortControllers: Map<number, AbortController>;
     canRecord: boolean;
     keepAliveInterval: NodeJS.Timeout | undefined;
+    analyticsHeartbeatInterval?: NodeJS.Timeout;
     analyticsSessionId?: string;
     analyticsJoinAt?: Date;
     lastAnalyticsHeartbeatAt?: Date;

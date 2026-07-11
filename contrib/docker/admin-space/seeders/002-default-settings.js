@@ -64,7 +64,8 @@ module.exports = function seedDefaultSettings(db, encrypt) {
     ["GATEWAY_CLIENT_ID", process.env.GATEWAY_CLIENT_ID || "", "string", "integrations", 0],
     ["GATEWAY_CLIENT_SECRET", process.env.GATEWAY_CLIENT_SECRET || "", "string", "integrations", 1],
     ["GATEWAY_TOKEN_AUTH_METHOD", process.env.GATEWAY_TOKEN_AUTH_METHOD || "client_secret_post", "string", "integrations", 0],
-    ["GATEWAY_SCOPES", process.env.GATEWAY_SCOPES || "cursus.read.any", "string", "integrations", 0]
+    ["GATEWAY_SCOPES", process.env.GATEWAY_SCOPES || "cursus.read.any", "string", "integrations", 0],
+    ["GATEWAY_SYNC_INTERVAL_MS", process.env.GATEWAY_SYNC_INTERVAL_MS || "900000", "number", "integrations", 0]
   ];
   const insert = db.prepare("INSERT OR IGNORE INTO settings (key, value, type, category, is_secret) VALUES (?, ?, ?, ?, ?)");
   const transaction = db.transaction(() => settings.forEach((setting) => {

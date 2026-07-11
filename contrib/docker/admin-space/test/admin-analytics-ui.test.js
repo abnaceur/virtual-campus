@@ -10,6 +10,8 @@ process.env.OAUTH_RUNTIME_CONFIG = path.join(directory, "oauth-config.json");
 process.env.ADMIN_ENCRYPTION_KEY = "test-encryption-key";
 process.env.ADMIN_SESSION_SECURE = "false";
 process.env.ADMIN_SESSION_SECRET = "test-session-secret";
+process.env.ADMIN_API_TOKEN = "admin-api-test-token";
+process.env.PLAY_ADMIN_API_URL = "http://play:3000/api/1122/admin";
 
 test("analytics dashboard page renders values from the campus admin API", async () => {
   const originalFetch = global.fetch;
@@ -18,6 +20,7 @@ test("analytics dashboard page renders values from the campus admin API", async 
   let createdTagRequestSeen = false;
   let updatedTagRequestSeen = false;
   let deletedTagRequestSeen = false;
+  let exportRequestSeen = false;
   global.fetch = async (url, options = {}) => {
     if (String(url).includes("/api/1122/admin/dashboard/summary")) {
       return new Response(JSON.stringify({
@@ -37,10 +40,64 @@ test("analytics dashboard page renders values from the campus admin API", async 
         items: [{ displayName: "Ada", userUuid: "u-1", tags: ["staff"], roomName: "Main room", roomId: "room-a", world: "world-a", currentDurationSeconds: 600, lastSeenAt: new Date().toISOString() }]
       }), { status: 200, headers: { "content-type": "application/json" } });
     }
+    if (String(url).includes("/api/1122/admin/attendance/dashboard")) {
+      return new Response(JSON.stringify({
+        activeUsersNow: 1,
+        uniqueAttendees: 6,
+        connectedHours: 1.51,
+        averageHoursPerAttendee: 0.25,
+        totalSessions: 29,
+        peakConcurrentUsers: 1,
+        dailyTrend: [],
+        maps: [],
+        cursusSessions: [],
+        topUsers: [],
+        activityTimeline: []
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/attendance/users") && !String(url).includes("/calendar") && !String(url).includes("/days/")) {
+      return new Response(JSON.stringify({
+        total: 1,
+        items: [{ username: "ada", userUuid: "u-1", displayName: "Ada", email: "ada@1122.local", cursusSessionName: "Core July", daysAttended: 2, totalConnectedSeconds: 5400, averageDailySeconds: 2700, firstAttendanceAt: "2026-07-03T08:00:00.000Z", lastAttendanceAt: "2026-07-04T10:30:00.000Z", currentlyOnline: true }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
     if (String(url).includes("/api/1122/admin/users/u-1/tags") && (!options.method || options.method === "GET")) {
       return new Response(JSON.stringify({
         adminTags: ["student"],
         effectiveTags: ["student", "staff"]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/attendance/users/u-1/calendar")) {
+      return new Response(JSON.stringify({
+        user: { userUuid: "u-1", username: "ada", displayName: "Ada", email: "ada@1122.local" },
+        month: "2026-07",
+        timezone: "Asia/Dubai",
+        summary: { daysAttended: 2, totalConnectedSeconds: 12600, averageDailySeconds: 6300 },
+        days: [{
+          date: "2026-07-03",
+          connectedSeconds: 3600,
+          sessionCount: 1,
+          firstConnectedAt: "2026-07-03T08:00:00.000Z",
+          lastDisconnectedAt: "2026-07-03T09:00:00.000Z",
+          maps: [{ mapName: "Main map", connectedSeconds: 3600 }]
+        }, {
+          date: "2026-07-04",
+          connectedSeconds: 9000,
+          sessionCount: 2,
+          firstConnectedAt: "2026-07-04T08:00:00.000Z",
+          hasOpenSession: true,
+          maps: [{ mapName: "Lab map", connectedSeconds: 9000 }]
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/attendance/users/u-1/days/2026-07-04")) {
+      return new Response(JSON.stringify({
+        date: "2026-07-04",
+        connectedSeconds: 9000,
+        intervals: [{ start: "2026-07-04T08:00:00.000Z", end: "2026-07-04T10:30:00.000Z", connectedSeconds: 9000 }],
+        sessions: [{ sessionId: "s-1" }],
+        interactionCount: 4,
+        hasOpenSession: true
       }), { status: 200, headers: { "content-type": "application/json" } });
     }
     if (String(url).includes("/api/1122/admin/users/u-1") && (!options.method || options.method === "GET")) {
@@ -60,6 +117,15 @@ test("analytics dashboard page renders values from the campus admin API", async 
       return new Response(JSON.stringify({
         items: [{ eventType: "followRequestMessage", actorDisplayName: "Ada", occurredAt: new Date().toISOString() }]
       }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/attendance/export")) {
+      exportRequestSeen = true;
+      assert.equal(String(url).startsWith("http://play:3000/api/1122/admin/attendance/export"), true);
+      assert.equal(options.headers.authorization, "Bearer admin-api-test-token");
+      return new Response("date,username\n2026-07-10,ada\n", {
+        status: 200,
+        headers: { "content-type": "text/csv", "content-disposition": "attachment; filename=\"1122-attendance.csv\"" }
+      });
     }
     if (String(url).includes("/api/1122/admin/audit-logs")) {
       return new Response(JSON.stringify({
@@ -205,6 +271,39 @@ test("analytics dashboard page renders values from the campus admin API", async 
       const userDetailHtml = await userDetailPage.text();
       assert.match(userDetailHtml, /Assigned tags/);
       assert.match(userDetailHtml, /Effective tags/);
+
+      const attendancePage = await fetch(`${base}/admin/attendance?timezone=Asia%2FDubai`, { headers: { cookie } });
+      const attendanceHtml = await attendancePage.text();
+      assert.match(attendanceHtml, /class="card attendance-page attendance-overview"/);
+      assert.match(attendanceHtml, /class="attendance-toolbar"/);
+      assert.match(attendanceHtml, /class="summary-grid attendance-metrics overview-metrics"/);
+      assert.match(attendanceHtml, /Users online now/);
+      assert.match(attendanceHtml, /Timezone: Asia\/Dubai/);
+
+      const attendanceCalendarPage = await fetch(`${base}/admin/attendance/users/u-1?month=2026-07&timezone=Asia%2FDubai&date=2026-07-04`, { headers: { cookie } });
+      const attendanceCalendarHtml = await attendanceCalendarPage.text();
+      assert.match(attendanceCalendarHtml, /\/public\/attendance\.css/);
+      assert.match(attendanceCalendarHtml, /class="card attendance-page attendance-user-page"/);
+      assert.match(attendanceCalendarHtml, /class="summary-grid attendance-metrics user-metrics"/);
+      assert.match(attendanceCalendarHtml, /metric-card/);
+      assert.match(attendanceCalendarHtml, /class="attendance-calendar"/);
+      assert.match(attendanceCalendarHtml, /class="calendar-grid"/);
+      assert.match(attendanceCalendarHtml, /intensity-4/);
+      assert.match(attendanceCalendarHtml, /live-dot/);
+      assert.match(attendanceCalendarHtml, /Lab map/);
+      assert.doesNotMatch(attendanceCalendarHtml, /<th>Date<\/th><th>Hours<\/th><th>Sessions<\/th><th>Maps<\/th>/);
+
+      const reportsPage = await fetch(`${base}/admin/reports`, { headers: { cookie } });
+      const reportsHtml = await reportsPage.text();
+      assert.match(reportsHtml, /Download CSV/);
+      assert.doesNotMatch(reportsHtml, /admin-api-test-token/);
+      assert.doesNotMatch(reportsHtml, /http:\/\/play:3000/);
+      assert.doesNotMatch(reportsHtml, /\/api\/1122\/admin\/attendance\/export/);
+
+      const exportDownload = await fetch(`${base}/admin/reports/attendance/download?format=csv`, { headers: { cookie } });
+      assert.equal(exportDownload.status, 200);
+      assert.equal(await exportDownload.text(), "date,username\n2026-07-10,ada\n");
+      assert.equal(exportRequestSeen, true);
 
       const addTag = await fetch(`${base}/admin/users/u-1/tags`, {
         method: "POST",

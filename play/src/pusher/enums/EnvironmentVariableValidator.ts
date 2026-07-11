@@ -549,6 +549,11 @@ export const EnvironmentVariables = z.object({
         .optional()
         .transform((val) => val || "Asia/Dubai")
         .describe("1122 report timezone."),
+    ATTENDANCE_SESSION_STALE_AFTER_SECONDS: z
+        .string()
+        .optional()
+        .transform((val) => toNumber(val, 180))
+        .describe("Seconds after the last attendance heartbeat before an active session is expired."),
 });
 
 export type EnvironmentVariables = z.infer<typeof EnvironmentVariables>;

@@ -134,6 +134,17 @@ async function campusApi(pathname, options = {}) {
   }
   return data;
 }
+async function campusApiRaw(pathname, options = {}) {
+  const response = await fetch(`${campusAdminApiBase}${pathname}`, {
+    ...options,
+    headers: campusAdminHeaders(options.headers || {})
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Campus admin API failed with ${response.status}: ${text.replace(/\s+/g, " ").slice(0, 140)}`);
+  }
+  return response;
+}
 function adminApiError(error) {
   return `<section class="card"><h2>Campus analytics unavailable</h2><p class="muted">${h(error.message || error)}</p><p class="muted">Check that play is running and that PLAY_ADMIN_API_URL points to /api/1122/admin.</p></section>`;
 }
@@ -144,6 +155,70 @@ function fmtDuration(seconds) {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+}
+function reportTimezone() { return process.env.VC_REPORT_TIMEZONE || "Asia/Dubai"; }
+function fmtHours(seconds) { return Math.round((Number(seconds || 0) / 3600) * 100) / 100; }
+function localDateString(date, timezone) {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+function monthLabel(month) {
+  const [year, monthIndex] = month.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(new Date(Date.UTC(year, monthIndex - 1, 1)));
+}
+function attendanceIntensity(seconds, maxSeconds) {
+  if (!Number(seconds)) return 0;
+  if (!maxSeconds) return 1;
+  return Math.max(1, Math.min(4, Math.ceil((Number(seconds) / maxSeconds) * 4)));
+}
+function renderAttendanceCalendarGrid(userUuid, calendar, { month, timezone, selectedDate, detail }) {
+  const [year, monthIndex] = month.split("-").map(Number);
+  const firstDay = new Date(Date.UTC(year, monthIndex - 1, 1));
+  const daysInMonth = new Date(Date.UTC(year, monthIndex, 0)).getUTCDate();
+  const leadingBlanks = firstDay.getUTCDay();
+  const daysByDate = new Map((calendar.days || []).map((day) => [day.date, day]));
+  const maxSeconds = Math.max(0, ...(calendar.days || []).map((day) => Number(day.connectedSeconds || 0)));
+  const today = localDateString(new Date(), timezone);
+  const cells = [];
+  for (let index = 0; index < leadingBlanks; index += 1) {
+    cells.push(`<div class="calendar-day blank" aria-hidden="true"></div>`);
+  }
+  for (let dayNumber = 1; dayNumber <= daysInMonth; dayNumber += 1) {
+    const date = `${month}-${String(dayNumber).padStart(2, "0")}`;
+    const day = daysByDate.get(date);
+    const hasAttendance = Boolean(day);
+    const live = Boolean(day?.hasOpenSession || day?.currentlyOnline || day?.live || day?.isLive || (detail?.date === date && detail?.hasOpenSession));
+    const maps = (day?.maps || []).map((map) => h(map.mapName || map.mapSlug || map.campusMapId || "Unassigned")).join(", ");
+    const intensity = attendanceIntensity(day?.connectedSeconds, maxSeconds);
+    cells.push(`<a class="calendar-day intensity-${intensity}${date === selectedDate ? " selected" : ""}${date === today ? " today" : ""}${live ? " live" : ""}" href="/admin/attendance/users/${encodeURIComponent(userUuid)}${queryString({ month, timezone, date })}" aria-label="${h(date)}${hasAttendance ? `, ${fmtDuration(day.connectedSeconds)}` : ", no attendance"}">
+      <span class="day-number">${dayNumber}</span>
+      ${live ? `<span class="live-dot" title="Live now"></span>` : ""}
+      ${hasAttendance ? `<strong>${fmtDuration(day.connectedSeconds)}</strong><small>${fmtNumber(day.sessionCount)} sessions${maps ? ` · ${maps}` : ""}</small>` : `<small>No attendance</small>`}
+    </a>`);
+  }
+  while (cells.length % 7 !== 0) {
+    cells.push(`<div class="calendar-day blank" aria-hidden="true"></div>`);
+  }
+  return `<article class="attendance-calendar">
+    <div class="calendar-heading"><div><h2>${h(monthLabel(month))}</h2><p class="muted">Daily intensity is relative to the busiest day in this month.</p></div><div class="calendar-legend"><span class="legend-swatch intensity-1"></span><span class="legend-swatch intensity-2"></span><span class="legend-swatch intensity-3"></span><span class="legend-swatch intensity-4"></span><span class="live-dot"></span></div></div>
+    <div class="calendar-weekdays"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+    <div class="calendar-grid">${cells.join("")}</div>
+  </article>`;
+}
+function attendanceQuery(req) {
+  return {
+    from: String(req.query.from || ""),
+    to: String(req.query.to || ""),
+    search: String(req.query.search || ""),
+    username: String(req.query.username || ""),
+    mapId: String(req.query.mapId || ""),
+    cursusId: String(req.query.cursusId || ""),
+    cursusSessionId: String(req.query.cursusSessionId || ""),
+    minimumHours: String(req.query.minimumHours || ""),
+    onlineOnly: String(req.query.onlineOnly || ""),
+    timezone: String(req.query.timezone || reportTimezone())
+  };
 }
 function fmtJson(value) {
   if (!value || (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0)) return "—";
@@ -237,6 +312,7 @@ function gatewayConfig() {
   };
 }
 let gatewayTokenCache = null;
+let gatewaySyncInFlight = false;
 function clearGatewayTokenCache() { gatewayTokenCache = null; }
 function sanitizeGatewayErrorMessage(message) {
   return String(message || "Gateway request failed")
@@ -373,6 +449,48 @@ function syncGatewayCursusSessions(sessions) {
   })();
   return { total: sessions.length, created, updated, archived: activePlannedMissing.length, syncedAt: now };
 }
+function gatewaySyncIntervalMs() {
+  const configured = Number(process.env.GATEWAY_SYNC_INTERVAL_MS || getSettingValue("GATEWAY_SYNC_INTERVAL_MS", "900000"));
+  return Number.isFinite(configured) ? Math.max(configured, 60_000) : 900_000;
+}
+async function runGatewayCursusSessionSync({ adminUserId = null, source = "scheduled" } = {}) {
+  if (gatewayConfig().status !== "enabled") {
+    return { skipped: true, reason: "Gateway integration is disabled." };
+  }
+  if (gatewaySyncInFlight) {
+    return { skipped: true, reason: "Gateway sync is already running." };
+  }
+
+  gatewaySyncInFlight = true;
+  try {
+    const data = await fetchGatewayCursusSessions();
+    const summary = syncGatewayCursusSessions(data.sessions);
+    const message = `Synced ${summary.total} cursus sessions: ${summary.created} created, ${summary.updated} updated, ${summary.archived} archived.`;
+    upsertSettingValue("GATEWAY_LAST_SYNC_STATUS", "success", "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_SYNC_MESSAGE", message, "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_SYNCED_AT", summary.syncedAt, "string", "integrations");
+    audit(adminUserId, source === "manual" ? "SYNC" : "AUTO_SYNC", "gateway_cursus_sessions", "active,planned", summary);
+    return { ...summary, skipped: false, message };
+  } catch (error) {
+    const message = sanitizeGatewayErrorMessage(error.message);
+    upsertSettingValue("GATEWAY_LAST_SYNC_STATUS", "failed", "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_SYNC_MESSAGE", message, "string", "integrations");
+    upsertSettingValue("GATEWAY_LAST_SYNCED_AT", new Date().toISOString(), "string", "integrations");
+    audit(adminUserId, source === "manual" ? "SYNC_FAILED" : "AUTO_SYNC_FAILED", "gateway_cursus_sessions", "active,planned", { message });
+    throw new Error(message);
+  } finally {
+    gatewaySyncInFlight = false;
+  }
+}
+function startGatewayCursusSessionSyncScheduler() {
+  const run = () => {
+    runGatewayCursusSessionSync({ source: "scheduled" }).catch((error) => {
+      console.warn("Gateway scheduled cursus-session sync failed:", error.message);
+    });
+  };
+  setTimeout(run, Math.min(gatewaySyncIntervalMs(), 30_000)).unref();
+  setInterval(run, gatewaySyncIntervalMs()).unref();
+}
 function validatePlayPath(value) {
   const playPath = String(value || "").trim();
   if (!playPath.startsWith("/~/") && !playPath.startsWith("/_/") && !playPath.startsWith("/@/")) throw new Error("play_path must start with /~/, /_/, or /@/");
@@ -387,8 +505,12 @@ function mapPayload(map, assignment = null) {
   const metadata = map.metadata_json ? JSON.parse(map.metadata_json) : {};
   if (assignment) {
     metadata.cursus_id = assignment.gateway_cursus_id;
+    metadata.cursus_name = assignment.gateway_cursus_name;
     metadata.cursus_session_id = assignment.gateway_cursus_session_id;
+    metadata.cursus_session_name = assignment.gateway_cursus_session_name;
     metadata.campus_map_id = map.id;
+    metadata.map_slug = map.slug;
+    metadata.map_name = map.name;
   }
   return {
     mapUrl: map.map_url || map.url || null,
@@ -427,7 +549,7 @@ function page(req, title, content) {
     <nav>${navLink(req, "/", "Dashboard", "◫")}${navLink(req, "/admin/dashboard", "Insights", "▣")}${navLink(req, "/admin/live", "Live campus", "●")}${navLink(req, "/admin/users", "Users", "◎")}${navLink(req, "/admin/tags", "Tags", "#")}${navLink(req, "/admin/attendance", "Attendance", "◷")}${navLink(req, "/admin/interactions", "Interactions", "⇄")}${navLink(req, "/admin/reports", "Reports", "▤")}${navLink(req, "/admin/audit", "Audit", "≡")}${navLink(req, "/campus-users", "Campus users", "◎")}${navLink(req, "/admin-users", "Admin users", "♙")}${navLink(req, "/maps", "Maps", "◇")}${navLink(req, "/gateway", "1122 Gateway", "↗")}${navLink(req, "/oauth", "Intranet OAuth", "↗")}${navLink(req, "/admin/settings", "Analytics settings", "⚙")}${navLink(req, "/audit-logs", "Local audit", "⋯")}</nav>
     <div class="sidebar-user"><strong>${h(admin.full_name)}</strong><small>${h(admin.role)}</small><form method="post" action="/logout">${csrf(req)}<button class="link-button">Log out</button></form></div>
   </aside>` : "";
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)} · 1122 Virtual Campus Admin</title><meta name="description" content="1122 Virtual Campus Admin"><link rel="icon" href="/public/favicon.png"><link rel="stylesheet" href="/public/admin.css"></head><body class="${admin ? "admin-shell" : "login-shell"}">${navigation}<main class="${admin ? "main" : "login-main"}">${admin ? `<header class="topbar"><div><p class="eyebrow">1122 ADMIN SPACE</p><h1>${h(title)}</h1></div><a class="visit" href="${h(process.env.CAMPUS_URL || "https://play.1122.localhost")}" target="_blank" rel="noreferrer">Open campus ↗</a></header>` : ""}${flash ? `<div class="flash ${h(flash.type)}">${h(flash.message)}</div>` : ""}${content}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)} · 1122 Virtual Campus Admin</title><meta name="description" content="1122 Virtual Campus Admin"><link rel="icon" href="/public/favicon.png"><link rel="stylesheet" href="/public/admin.css"><link rel="stylesheet" href="/public/attendance.css"></head><body class="${admin ? "admin-shell" : "login-shell"}">${navigation}<main class="${admin ? "main" : "login-main"}">${admin ? `<header class="topbar"><div><p class="eyebrow">1122 ADMIN SPACE</p><h1>${h(title)}</h1></div><a class="visit" href="${h(process.env.CAMPUS_URL || "https://play.1122.localhost")}" target="_blank" rel="noreferrer">Open campus ↗</a></header>` : ""}${flash ? `<div class="flash ${h(flash.type)}">${h(flash.message)}</div>` : ""}${content}</main></body></html>`;
 }
 function auditAndRedirect(req, action, entityType, entityId, message, redirect) {
   audit(req.admin.id, action, entityType, entityId);
@@ -822,32 +944,86 @@ app.post("/admin/users/:userUuid/tags/:tag/delete", requireRoles("CAMPUS_ADMIN",
 
 app.get("/admin/attendance", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
   try {
-    const from = String(req.query.from || "");
-    const to = String(req.query.to || "");
-    const world = String(req.query.world || "");
-    const roomId = String(req.query.roomId || "");
-    const [sessions, daily] = await Promise.all([
-      campusApi(`/attendance/sessions${queryString({ from, to, world, roomId })}`),
-      campusApi(`/attendance/daily${queryString({ from, to, world, roomId })}`)
+    const filters = attendanceQuery(req);
+    const [users, dashboard] = await Promise.all([
+      campusApi(`/attendance/users${queryString({ ...filters, limit: 100, offset: 0 })}`),
+      campusApi(`/attendance/dashboard${queryString(filters)}`)
     ]);
-    const sessionItems = sessions?.items || [];
-    const dailyItems = daily?.items || [];
-    res.send(page(req, "Attendance", `<section class="card">
+    const items = users?.items || [];
+    res.send(page(req, "Attendance", `<section class="card attendance-page attendance-overview">
       <form class="filters">
-        <input type="date" name="from" value="${h(from)}">
-        <input type="date" name="to" value="${h(to)}">
-        <input name="world" value="${h(world)}" placeholder="World">
-        <input name="roomId" value="${h(roomId)}" placeholder="Room ID">
+        <input type="date" name="from" value="${h(filters.from)}">
+        <input type="date" name="to" value="${h(filters.to)}">
+        <input name="search" value="${h(filters.search)}" placeholder="Username, email, UUID">
+        <input name="mapId" value="${h(filters.mapId)}" placeholder="Map ID">
+        <input name="cursusId" value="${h(filters.cursusId)}" placeholder="Cursus ID">
+        <input name="cursusSessionId" value="${h(filters.cursusSessionId)}" placeholder="Session ID">
+        <input name="minimumHours" value="${h(filters.minimumHours)}" placeholder="Min hours">
+        <label class="check"><input type="checkbox" name="onlineOnly" value="true"${filters.onlineOnly === "true" ? " checked" : ""}> Online</label>
+        <input type="hidden" name="timezone" value="${h(filters.timezone)}">
         <button>Filter</button>
-        <a class="button" href="/admin/reports${queryString({ from, to, world, roomId })}">Open reports</a>
+        <a class="button" href="/admin/attendance/dashboard${queryString(filters)}">Dashboard</a>
+        <a class="button" href="/admin/reports${queryString(filters)}">Reports</a>
       </form>
-      <div class="grid two">
-        <article><h2>Daily rollup</h2><div class="table-wrap"><table><thead><tr><th>Date</th><th>User</th><th>Room</th><th>Sessions</th><th>Duration</th></tr></thead><tbody>${dailyItems.map((row) => `<tr><td>${h(row.date)}</td><td>${h(row.displayName)}</td><td>${h(row.roomId)}<small>${h(row.world)}</small></td><td>${fmtNumber(row.sessionsCount)}</td><td>${fmtDuration(row.totalDurationSeconds)}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">No attendance rollups found.</td></tr>`}</tbody></table></div></article>
-        <article><h2>Recent sessions</h2><div class="table-wrap"><table><thead><tr><th>User</th><th>Room</th><th>Status</th><th>Started</th><th>Duration</th></tr></thead><tbody>${sessionItems.map((row) => `<tr><td>${h(row.displayName)}</td><td>${h(row.roomName || row.roomId)}<small>${h(row.world)}</small></td><td>${badge(row.joinStatus === "connected" || row.joinStatus === "closed" ? "active" : "inactive")}</td><td>${fmtDate(row.startedAt)}</td><td>${fmtDuration(row.durationSeconds)}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">No sessions found.</td></tr>`}</tbody></table></div></article>
+      <div class="attendance-toolbar">
+        <div>
+          <p class="metric-kicker">Attendance overview</p>
+          <h2>Campus activity</h2>
+        </div>
+        <span class="metric-context">Timezone: ${h(filters.timezone)}</span>
       </div>
+      <div class="summary-grid attendance-metrics overview-metrics">
+        <article class="metric-card metric-card-live"><span class="metric-icon" aria-hidden="true"></span><small>Users online now</small><strong>${fmtNumber(dashboard.activeUsersNow)}</strong><span>Live sessions</span></article>
+        <article class="metric-card"><span class="metric-icon" aria-hidden="true"></span><small>Unique attendees</small><strong>${fmtNumber(dashboard.uniqueAttendees)}</strong><span>Filtered users</span></article>
+        <article class="metric-card metric-card-wide"><span class="metric-icon" aria-hidden="true"></span><small>Total connected hours</small><strong>${fmtNumber(dashboard.connectedHours)}</strong><span>Accumulated duration</span></article>
+        <article class="metric-card"><span class="metric-icon" aria-hidden="true"></span><small>Average hours/user</small><strong>${fmtNumber(dashboard.averageHoursPerAttendee)}</strong><span>Per attendee</span></article>
+        <article class="metric-card"><span class="metric-icon" aria-hidden="true"></span><small>Total sessions</small><strong>${fmtNumber(dashboard.totalSessions)}</strong><span>Joined sessions</span></article>
+        <article class="metric-card"><span class="metric-icon" aria-hidden="true"></span><small>Peak concurrent users</small><strong>${fmtNumber(dashboard.peakConcurrentUsers)}</strong><span>Highest overlap</span></article>
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>Username</th><th>Full/display name</th><th>Email</th><th>Cursus session</th><th>Days attended</th><th>Total hours</th><th>Average/day</th><th>First attendance</th><th>Last attendance</th><th>Online</th><th>Actions</th></tr></thead><tbody>
+        ${items.map((row) => `<tr><td><strong>${h(row.username)}</strong><small>${h(row.userUuid)}</small></td><td>${h(row.displayName || "—")}</td><td>${h(row.email || "—")}</td><td>${h(row.cursusSessionName || "—")}</td><td>${fmtNumber(row.daysAttended)}</td><td>${fmtHours(row.totalConnectedSeconds)}</td><td>${fmtDuration(row.averageDailySeconds)}</td><td>${fmtDate(row.firstAttendanceAt)}</td><td>${fmtDate(row.lastAttendanceAt)}</td><td>${badge(row.currentlyOnline ? "active" : "inactive")}</td><td><a href="/admin/attendance/users/${encodeURIComponent(row.userUuid)}${queryString({ month: filters.from ? filters.from.slice(0, 7) : "", timezone: filters.timezone })}">Calendar</a></td></tr>`).join("") || `<tr><td colspan="11" class="empty">No attendance users found.</td></tr>`}
+      </tbody></table></div>
     </section>`));
   } catch (error) {
     res.send(page(req, "Attendance", adminApiError(error)));
+  }
+});
+
+app.get("/admin/attendance/users/:userUuid", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  try {
+    const timezone = String(req.query.timezone || reportTimezone());
+    const month = /^\d{4}-\d{2}$/.test(String(req.query.month || "")) ? String(req.query.month) : new Date().toISOString().slice(0, 7);
+    const selectedDate = String(req.query.date || "");
+    const [calendar, detail] = await Promise.all([
+      campusApi(`/attendance/users/${encodeURIComponent(req.params.userUuid)}/calendar${queryString({ month, timezone })}`),
+      /^\d{4}-\d{2}-\d{2}$/.test(selectedDate) ? campusApi(`/attendance/users/${encodeURIComponent(req.params.userUuid)}/days/${encodeURIComponent(selectedDate)}${queryString({ timezone })}`) : Promise.resolve(null)
+    ]);
+    const previousMonth = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7);
+    const nextMonth = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 1)).toISOString().slice(0, 7);
+    res.send(page(req, `Attendance · ${calendar.user.username}`, `<section class="card attendance-page attendance-user-page">
+      <div class="section-heading"><div><h2>${h(calendar.user.username)}</h2><p>${h(calendar.user.displayName || "")} ${calendar.user.email ? `· ${h(calendar.user.email)}` : ""}</p></div><span class="badge active">Timezone: ${h(timezone)}</span></div>
+      <div class="actions-row"><a class="button" href="/admin/attendance/users/${encodeURIComponent(req.params.userUuid)}${queryString({ month: previousMonth, timezone })}">Previous</a><strong>${h(month)}</strong><a class="button" href="/admin/attendance/users/${encodeURIComponent(req.params.userUuid)}${queryString({ month: nextMonth, timezone })}">Next</a><a class="button" href="/admin/attendance">Back to list</a></div>
+      <div class="summary-grid attendance-metrics user-metrics"><article class="metric-card metric-card-wide"><span class="metric-icon" aria-hidden="true"></span><small>Total monthly hours</small><strong>${fmtHours(calendar.summary.totalConnectedSeconds)}</strong><span>${h(month)} total</span></article><article class="metric-card"><span class="metric-icon" aria-hidden="true"></span><small>Days attended</small><strong>${fmtNumber(calendar.summary.daysAttended)}</strong><span>Calendar days</span></article><article class="metric-card"><span class="metric-icon" aria-hidden="true"></span><small>Average attended day</small><strong>${fmtDuration(calendar.summary.averageDailySeconds)}</strong><span>Daily average</span></article></div>
+      ${renderAttendanceCalendarGrid(req.params.userUuid, calendar, { month, timezone, selectedDate, detail })}
+      ${detail ? `<article><h2>${h(detail.date)} detail</h2><div class="grid two"><div>${detail.intervals.map((interval) => `<div class="status-row"><span>${fmtDate(interval.start)} – ${fmtDate(interval.end)}</span><strong>${fmtDuration(interval.connectedSeconds)}</strong></div>`).join("") || `<p class="muted">No merged intervals.</p>`}</div><div><div class="status-row"><span>Total unique hours</span><strong>${fmtDuration(detail.connectedSeconds)}</strong></div><div class="status-row"><span>Raw sessions</span><strong>${fmtNumber(detail.sessions.length)}</strong></div><div class="status-row"><span>Interactions</span><strong>${fmtNumber(detail.interactionCount)}</strong></div><div class="status-row"><span>Open/stale indicator</span><strong>${detail.hasOpenSession ? "Open" : "Closed"}</strong></div></div></div></article>` : ""}
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Attendance calendar", adminApiError(error)));
+  }
+});
+
+app.get("/admin/attendance/dashboard", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  try {
+    const filters = attendanceQuery(req);
+    const dashboard = await campusApi(`/attendance/dashboard${queryString(filters)}`);
+    res.send(page(req, "Attendance dashboard", `<section class="card">
+      <form class="filters"><input type="date" name="from" value="${h(filters.from)}"><input type="date" name="to" value="${h(filters.to)}"><input name="username" value="${h(filters.username)}" placeholder="Username"><input name="mapId" value="${h(filters.mapId)}" placeholder="Map ID"><input name="cursusSessionId" value="${h(filters.cursusSessionId)}" placeholder="Session ID"><input type="hidden" name="timezone" value="${h(filters.timezone)}"><button>Filter</button><a class="button" href="/admin/attendance${queryString(filters)}">User list</a></form>
+      <div class="summary-grid"><article><small>Unique attendees</small><strong>${fmtNumber(dashboard.uniqueAttendees)}</strong></article><article><small>Connected hours</small><strong>${fmtNumber(dashboard.connectedHours)}</strong></article><article><small>Active users now</small><strong>${fmtNumber(dashboard.activeUsersNow)}</strong></article><article><small>Attendance days</small><strong>${fmtNumber(dashboard.attendanceDays)}</strong></article><article><small>Median hours/user</small><strong>${fmtNumber(dashboard.medianHoursPerAttendee)}</strong></article><article><small>Total interactions</small><strong>${fmtNumber(dashboard.totalInteractions)}</strong></article></div>
+      <div class="grid two"><article><h2>Daily trend</h2>${(dashboard.dailyTrend || []).map((row) => `<div class="status-row"><span>${h(row.date)} · ${fmtNumber(row.uniqueAttendees)} users</span><strong>${fmtDuration(row.connectedSeconds)}</strong></div>`).join("") || `<p class="muted">No trend data.</p>`}</article><article><h2>Most active users</h2>${(dashboard.topUsers || []).map((row) => `<div class="status-row"><span><a href="/admin/attendance/users/${encodeURIComponent(row.userUuid)}">${h(row.username)}</a></span><strong>${fmtDuration(row.totalConnectedSeconds)}</strong></div>`).join("") || `<p class="muted">No users.</p>`}</article></div>
+      <article><h2>Map and cursus-session summary</h2><div class="table-wrap"><table><thead><tr><th>Type</th><th>Name</th><th>Unique attendees</th><th>Active now</th><th>Connected hours</th><th>Sessions</th></tr></thead><tbody>${[...(dashboard.maps || []).map((row) => `<tr><td>Map</td><td>${h(row.mapName || row.mapSlug || row.campusMapId || "Unassigned")}</td><td>${fmtNumber(row.uniqueAttendees)}</td><td>${fmtNumber(row.activeUsersNow)}</td><td>${fmtNumber(row.connectedHours)}</td><td>${fmtNumber(row.sessionCount)}</td></tr>`), ...(dashboard.cursusSessions || []).map((row) => `<tr><td>Cursus session</td><td>${h(row.cursusSessionName || row.cursusSessionId || "Unassigned")}</td><td>${fmtNumber(row.uniqueAttendees)}</td><td>${fmtNumber(row.activeUsersNow)}</td><td>${fmtNumber(row.connectedHours)}</td><td>${fmtNumber(row.sessionCount)}</td></tr>`)].join("") || `<tr><td colspan="6" class="empty">No dashboard rows.</td></tr>`}</tbody></table></div></article>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Attendance dashboard", adminApiError(error)));
   }
 });
 
@@ -882,25 +1058,48 @@ app.get("/admin/interactions", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), asy
 });
 
 app.get("/admin/reports", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
-  const from = String(req.query.from || "");
-  const to = String(req.query.to || "");
-  const world = String(req.query.world || "");
-  const roomId = String(req.query.roomId || "");
+  const filters = attendanceQuery(req);
   res.send(page(req, "Reports", `<section class="card">
-    <div class="section-heading"><div><h2>Attendance exports</h2><p>Download daily attendance rollups from the play analytics API.</p></div></div>
+    <div class="section-heading"><div><h2>Attendance exports</h2><p>Download user-day attendance reports through Admin Space.</p></div></div>
     <form class="filters">
-      <input type="date" name="from" value="${h(from)}">
-      <input type="date" name="to" value="${h(to)}">
-      <input name="world" value="${h(world)}" placeholder="World">
-      <input name="roomId" value="${h(roomId)}" placeholder="Room ID">
+      <input type="date" name="from" value="${h(filters.from)}">
+      <input type="date" name="to" value="${h(filters.to)}">
+      <input name="username" value="${h(filters.username)}" placeholder="Username">
+      <input name="mapId" value="${h(filters.mapId)}" placeholder="Map ID">
+      <input name="cursusId" value="${h(filters.cursusId)}" placeholder="Cursus ID">
+      <input name="cursusSessionId" value="${h(filters.cursusSessionId)}" placeholder="Session ID">
+      <input type="hidden" name="timezone" value="${h(filters.timezone)}">
       <button>Update</button>
     </form>
     <div class="actions-row">
-      <a class="button primary-link" href="${h(`${campusAdminApiBase}/attendance/export${queryString({ from, to, world, roomId })}`)}">Download CSV</a>
-      <a class="button" href="/admin/attendance${queryString({ from, to, world, roomId })}">View attendance table</a>
+      <a class="button primary-link" href="/admin/reports/attendance/download${queryString({ ...filters, format: "csv" })}">Download CSV</a>
+      <a class="button primary-link" href="/admin/reports/attendance/download${queryString({ ...filters, format: "xlsx" })}">Download XLSX</a>
+      <a class="button" href="/admin/attendance${queryString(filters)}">View attendance table</a>
     </div>
-    <p class="muted">The export is generated by the pusher admin API. XLSX is not available yet; CSV is the current supported format.</p>
+    <p class="muted">The browser receives only the Admin Space download URL. Internal Play hostnames and bearer tokens stay server-side.</p>
   </section>`));
+});
+
+app.get("/admin/reports/attendance/download", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  try {
+    const filters = attendanceQuery(req);
+    const format = String(req.query.format || "csv") === "xlsx" ? "xlsx" : "csv";
+    const response = await campusApiRaw(`/attendance/export${queryString({ ...filters, format })}`, {
+      headers: {
+        "x-admin-user": String(req.admin.id),
+        "x-admin-email": String(req.admin.email || "")
+      }
+    });
+    const contentType = response.headers.get("content-type") || (format === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv");
+    const disposition = response.headers.get("content-disposition") || `attachment; filename="1122-attendance.${format}"`;
+    res.setHeader("content-type", contentType);
+    res.setHeader("content-disposition", disposition);
+    const buffer = Buffer.from(await response.arrayBuffer());
+    audit(req.admin.id, "ATTENDANCE_EXPORT", "attendance_report", format, { filters, format, bytes: buffer.length });
+    res.send(buffer);
+  } catch (error) {
+    res.status(502).send(page(req, "Attendance export", adminApiError(error)));
+  }
 });
 
 app.get("/admin/audit", requireRoles("CAMPUS_ADMIN"), async (req, res) => {
@@ -1165,19 +1364,10 @@ app.post("/gateway/test", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER", "MAP_MA
 });
 app.post("/gateway/sync", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER", "MAP_MANAGER"), verifyCsrf, async (req, res) => {
   try {
-    const data = await fetchGatewayCursusSessions();
-    const summary = syncGatewayCursusSessions(data.sessions);
-    const message = `Synced ${summary.total} cursus sessions: ${summary.created} created, ${summary.updated} updated, ${summary.archived} archived.`;
-    upsertSettingValue("GATEWAY_LAST_SYNC_STATUS", "success", "string", "integrations");
-    upsertSettingValue("GATEWAY_LAST_SYNC_MESSAGE", message, "string", "integrations");
-    upsertSettingValue("GATEWAY_LAST_SYNCED_AT", summary.syncedAt, "string", "integrations");
-    audit(req.admin.id, "SYNC", "gateway_cursus_sessions", "active,planned", summary);
-    flash(req, "success", message);
+    const summary = await runGatewayCursusSessionSync({ adminUserId: req.admin.id, source: "manual" });
+    flash(req, summary.skipped ? "error" : "success", summary.message || summary.reason);
   } catch (error) {
-    const message = sanitizeGatewayErrorMessage(error.message);
-    upsertSettingValue("GATEWAY_LAST_SYNC_STATUS", "failed", "string", "integrations");
-    upsertSettingValue("GATEWAY_LAST_SYNC_MESSAGE", message, "string", "integrations");
-    flash(req, "error", `Gateway sync failed: ${message}`);
+    flash(req, "error", `Gateway sync failed: ${sanitizeGatewayErrorMessage(error.message)}`);
   }
   res.redirect("/gateway");
 });

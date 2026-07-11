@@ -3,13 +3,19 @@ import path from "path";
 import type { Pool } from "pg";
 import pg from "pg";
 import type {
+    AttendanceDashboard,
     CampusAdminAuditLog,
     CampusAttendanceSession,
     CampusDailyAttendance,
     CampusDashboardSummary,
+    CursusSessionAttendanceSummary,
     CampusInteractionEvent,
     CampusKnownUser,
+    MapAttendanceSummary,
     CampusTagDefinition,
+    UserAttendanceCalendar,
+    UserAttendanceDayDetail,
+    UserAttendanceSummary,
     CampusUserTag,
 } from "../../analytics/AnalyticsTypes";
 import type {
@@ -18,6 +24,14 @@ import type {
     CampusInteractionFilter,
     CampusUserFilter,
 } from "../../analytics/AnalyticsRepository";
+import {
+    affectedLocalDates,
+    aggregateDailyAttendance,
+    localDateStartUtc,
+    mergeIntervals,
+    splitIntervalByLocalDate,
+} from "../../analytics/AttendanceAggregation";
+import { ATTENDANCE_SESSION_STALE_AFTER_SECONDS, VC_REPORT_TIMEZONE } from "../../../enums/EnvironmentVariable";
 import { PREDEFINED_1122_TAGS } from "../../tags/TagDefinitions";
 import { InMemoryAnalyticsRepository } from "./InMemoryAnalyticsRepository";
 
@@ -33,24 +47,34 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     }
 
     public async initialise(): Promise<void> {
-        const migration = fs.readFileSync(
-            path.join(__dirname, "../migrations/001_create_virtual_campus_analytics.sql"),
-            "utf8"
-        );
-        await this.pool.query(migration);
+        const migrationsDirectory = path.join(__dirname, "../migrations");
+        const migrations = fs
+            .readdirSync(migrationsDirectory)
+            .filter((file) => file.endsWith(".sql"))
+            .sort();
+        for (const migrationFile of migrations) {
+            await this.pool.query(fs.readFileSync(path.join(migrationsDirectory, migrationFile), "utf8"));
+        }
+        await this.backfillAttendanceV2IfNeeded();
         await this.seedTagDefinitions(PREDEFINED_1122_TAGS);
     }
 
     public async upsertUser(user: CampusKnownUser): Promise<void> {
         await this.pool.query(
             `INSERT INTO vc_users
-                (user_uuid, email, display_name, avatar_name, first_seen_at, last_seen_at, last_room_id, last_world,
-                 last_ip_hash, last_user_agent_hash, source)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                (user_uuid, username, email, display_name, avatar_name, cursus_id, cursus_session_id, cursus_name,
+                 cursus_session_name, first_seen_at, last_seen_at, last_room_id, last_world, last_ip_hash,
+                 last_user_agent_hash, source)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
              ON CONFLICT (user_uuid) DO UPDATE SET
+                username = EXCLUDED.username,
                 email = EXCLUDED.email,
                 display_name = EXCLUDED.display_name,
                 avatar_name = EXCLUDED.avatar_name,
+                cursus_id = EXCLUDED.cursus_id,
+                cursus_session_id = EXCLUDED.cursus_session_id,
+                cursus_name = EXCLUDED.cursus_name,
+                cursus_session_name = EXCLUDED.cursus_session_name,
                 last_seen_at = EXCLUDED.last_seen_at,
                 last_room_id = EXCLUDED.last_room_id,
                 last_world = EXCLUDED.last_world,
@@ -59,9 +83,14 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
                 updated_at = now()`,
             [
                 user.userUuid,
+                user.username,
                 user.email,
                 user.displayName,
                 user.avatarName,
+                user.cursusId,
+                user.cursusSessionId,
+                user.cursusName,
+                user.cursusSessionName,
                 user.firstSeenAt,
                 user.lastSeenAt,
                 user.lastRoomId,
@@ -76,27 +105,47 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     public async startSession(session: CampusAttendanceSession): Promise<void> {
         await this.pool.query(
             `INSERT INTO vc_attendance_sessions
-                (session_id, user_uuid, email, display_name, room_id, room_name, world, tab_id, started_at,
-                 join_status, is_duplicate_connection, camera_initial_state, microphone_initial_state,
-                 last_camera_state, last_microphone_state, ip_hash, user_agent_hash)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+                (session_id, user_uuid, user_id, username, normalized_username, email, display_name, room_id, room_name, world, campus_map_id,
+                 map_slug, map_name, cursus_id, cursus_name, cursus_session_id, cursus_session_name, tab_id,
+                 started_at, last_heartbeat_at, identity_source, dimension_source, join_status,
+                 is_duplicate_connection, camera_initial_state, microphone_initial_state, last_camera_state,
+                 last_microphone_state, availability_status, tags, staff_badge_enabled, last_seen_at,
+                 position_x, position_y, ip_hash, user_agent_hash)
+             VALUES ($1,$2,$2,$3,lower(trim($3)),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)
              ON CONFLICT (session_id) DO NOTHING`,
             [
                 session.sessionId,
                 session.userUuid,
+                session.username,
                 session.email,
                 session.displayName,
                 session.roomId,
                 session.roomName,
                 session.world,
+                session.campusMapId,
+                session.mapSlug,
+                session.mapName,
+                session.cursusId,
+                session.cursusName,
+                session.cursusSessionId,
+                session.cursusSessionName,
                 session.tabId,
                 session.startedAt,
+                session.lastHeartbeatAt,
+                session.identitySource,
+                session.dimensionSource,
                 session.joinStatus,
                 session.isDuplicateConnection,
                 session.cameraInitialState,
                 session.microphoneInitialState,
                 session.lastCameraState,
                 session.lastMicrophoneState,
+                session.availabilityStatus,
+                session.tags,
+                session.staffBadgeEnabled,
+                session.lastSeenAt,
+                session.position?.x,
+                session.position?.y,
                 session.ipHash,
                 session.userAgentHash,
             ]
@@ -105,19 +154,44 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
 
     public async markSessionJoined(sessionId: string): Promise<void> {
         await this.pool.query(
-            "UPDATE vc_attendance_sessions SET join_status = 'connected', updated_at = now() WHERE session_id = $1 AND ended_at IS NULL",
+            "UPDATE vc_attendance_sessions SET join_status = 'connected', connected_at = COALESCE(connected_at, now()), last_heartbeat_at = now(), updated_at = now() WHERE session_id = $1 AND ended_at IS NULL",
             [sessionId]
         );
     }
 
     public async heartbeatSession(sessionId: string, patch: Partial<CampusAttendanceSession>): Promise<void> {
         await this.pool.query(
-            `UPDATE vc_attendance_sessions
-             SET last_camera_state = COALESCE($2, last_camera_state),
-                 last_microphone_state = COALESCE($3, last_microphone_state),
-                 updated_at = now()
-             WHERE session_id = $1 AND ended_at IS NULL`,
-            [sessionId, patch.lastCameraState, patch.lastMicrophoneState]
+            `WITH updated AS (
+                UPDATE vc_attendance_sessions
+                SET last_camera_state = COALESCE($2, last_camera_state),
+                    last_microphone_state = COALESCE($3, last_microphone_state),
+                    last_heartbeat_at = COALESCE($4, last_heartbeat_at),
+                    availability_status = COALESCE($5::integer, availability_status),
+                    last_seen_at = COALESCE($6, $4, last_seen_at, last_heartbeat_at, updated_at),
+                    tags = COALESCE($7::text[], tags),
+                    staff_badge_enabled = COALESCE($8, staff_badge_enabled),
+                    position_x = COALESCE($9, position_x),
+                    position_y = COALESCE($10, position_y),
+                    updated_at = now()
+                WHERE session_id = $1 AND ended_at IS NULL
+                RETURNING user_uuid, last_seen_at
+             )
+             UPDATE vc_users
+             SET last_seen_at = GREATEST(vc_users.last_seen_at, updated.last_seen_at)
+             FROM updated
+             WHERE vc_users.user_uuid = updated.user_uuid`,
+            [
+                sessionId,
+                patch.lastCameraState,
+                patch.lastMicrophoneState,
+                patch.lastHeartbeatAt,
+                patch.availabilityStatus,
+                patch.lastSeenAt,
+                patch.tags,
+                patch.staffBadgeEnabled,
+                patch.position?.x,
+                patch.position?.y,
+            ]
         );
     }
 
@@ -126,7 +200,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
             `UPDATE vc_attendance_sessions
              SET ended_at = $2,
                  close_reason = $3,
-                 duration_seconds = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM ($2 - started_at)))::int),
+                 duration_seconds = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM ($2 - COALESCE(connected_at, started_at))))::int),
                  join_status = 'closed',
                  updated_at = now()
              WHERE session_id = $1 AND ended_at IS NULL
@@ -135,7 +209,9 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         );
         const row = result.rows[0];
         if (row) {
-            await this.updateDailyRollup(row);
+            const start = (row.connected_at as Date | undefined) ?? (row.started_at as Date);
+            const dates = affectedLocalDates(start, row.ended_at as Date, VC_REPORT_TIMEZONE);
+            await this.recalculateUserDates(row.user_uuid, dates, VC_REPORT_TIMEZONE);
         }
     }
 
@@ -165,16 +241,26 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
                AND ($3::text IS NULL OR user_uuid = $3)
                AND ($4::text IS NULL OR room_id = $4)
                AND ($5::text IS NULL OR world = $5)
-               AND ($6::boolean = false OR ended_at IS NULL)
+               AND ($6::text IS NULL OR lower(username) = lower($6))
+               AND ($7::boolean = false OR ended_at IS NULL)
+               AND ($8::bigint IS NULL OR campus_map_id = $8)
+               AND ($9::text IS NULL OR map_slug = $9)
+               AND ($10::bigint IS NULL OR cursus_id = $10)
+               AND ($11::bigint IS NULL OR cursus_session_id = $11)
              ORDER BY started_at DESC
-             LIMIT $7 OFFSET $8`,
+             LIMIT $12 OFFSET $13`,
             [
                 filter.from,
                 filter.to,
                 filter.userUuid,
                 filter.roomId,
                 filter.world,
+                filter.username,
                 !!filter.activeOnly,
+                filter.campusMapId,
+                filter.mapSlug,
+                filter.cursusId,
+                filter.cursusSessionId,
                 filter.limit,
                 filter.offset,
             ]
@@ -182,39 +268,1112 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         return result.rows.map(rowToSession);
     }
 
+    public async *streamAttendanceSessions(
+        filter: Omit<CampusAttendanceFilter, "limit" | "offset">
+    ): AsyncIterable<CampusAttendanceSession> {
+        const pageSize = 500;
+        for (let offset = 0; ; offset += pageSize) {
+            const page = await this.listSessions({ ...filter, limit: pageSize, offset });
+            yield* page;
+            if (page.length < pageSize) {
+                break;
+            }
+        }
+    }
+
     public async listDailyAttendance(filter: CampusAttendanceFilter): Promise<CampusDailyAttendance[]> {
+        const timezone = filter.timezone ?? VC_REPORT_TIMEZONE;
+        if (hasDimensionFilter(filter)) {
+            const result = await this.pool.query(
+                `SELECT d.attendance_date,
+                        d.timezone,
+                        d.user_uuid,
+                        max(base.username) AS username,
+                        max(base.email) AS email,
+                        max(base.display_name) AS display_name,
+                        count(DISTINCT d.campus_map_id) FILTER (WHERE d.campus_map_id IS NOT NULL)::int AS map_count,
+                        count(DISTINCT d.cursus_session_id) FILTER (WHERE d.cursus_session_id IS NOT NULL)::int AS cursus_session_count,
+                        sum(d.unique_connected_seconds)::int AS unique_connected_seconds,
+                        sum(d.session_count)::int AS session_count,
+                        min(d.first_connected_at) AS first_connected_at,
+                        max(d.last_disconnected_at) AS last_disconnected_at
+                 FROM vc_attendance_user_daily_dimensions d
+                 JOIN vc_attendance_user_daily base
+                   ON base.attendance_date = d.attendance_date
+                  AND base.user_uuid = d.user_uuid
+                  AND base.timezone = d.timezone
+                 WHERE ($1::date IS NULL OR d.attendance_date >= $1)
+                   AND ($2::date IS NULL OR d.attendance_date <= $2)
+                   AND ($3::text IS NULL OR d.user_uuid = $3)
+                   AND ($4::text IS NULL OR lower(base.username) = lower($4))
+                   AND ($12::text IS NULL OR lower(d.user_uuid || ' ' || COALESCE(base.username,'') || ' ' || COALESCE(base.email,'') || ' ' || COALESCE(base.display_name,'')) LIKE '%' || lower($12) || '%')
+                   AND d.timezone = $5
+                   AND ($8::bigint IS NULL OR d.campus_map_id = $8)
+                   AND ($9::text IS NULL OR d.map_slug = $9)
+                   AND ($10::bigint IS NULL OR d.cursus_id = $10)
+                   AND ($11::bigint IS NULL OR d.cursus_session_id = $11)
+                 GROUP BY d.attendance_date, d.timezone, d.user_uuid
+                 ORDER BY d.attendance_date DESC, max(base.username) ASC
+                 LIMIT $6 OFFSET $7`,
+                [
+                    filter.from?.toISOString().slice(0, 10),
+                    filter.to?.toISOString().slice(0, 10),
+                    filter.userUuid,
+                    filter.username,
+                    timezone,
+                    filter.limit,
+                    filter.offset,
+                    filter.campusMapId,
+                    filter.mapSlug,
+                    filter.cursusId,
+                    filter.cursusSessionId,
+                    filter.search,
+                ]
+            );
+            return result.rows.map((row) => ({
+                date: row.attendance_date.toISOString().slice(0, 10),
+                timezone: row.timezone,
+                userUuid: row.user_uuid,
+                username: row.username,
+                email: row.email,
+                displayName: row.display_name,
+                sessionsCount: Number(row.session_count ?? 0),
+                mapCount: Number(row.map_count ?? 0),
+                cursusSessionCount: Number(row.cursus_session_count ?? 0),
+                totalDurationSeconds: Number(row.unique_connected_seconds ?? 0),
+                firstJoinAt: row.first_connected_at,
+                lastLeaveAt: row.last_disconnected_at,
+                activeMinutes: Math.ceil(Number(row.unique_connected_seconds ?? 0) / 60),
+            }));
+        }
         const result = await this.pool.query(
-            `SELECT * FROM vc_attendance_daily
-             WHERE ($1::date IS NULL OR date >= $1)
-               AND ($2::date IS NULL OR date <= $2)
+            `SELECT * FROM vc_attendance_user_daily
+             WHERE ($1::date IS NULL OR attendance_date >= $1)
+               AND ($2::date IS NULL OR attendance_date <= $2)
                AND ($3::text IS NULL OR user_uuid = $3)
-               AND ($4::text IS NULL OR room_id = $4)
-               AND ($5::text IS NULL OR world = $5)
-             ORDER BY date DESC, display_name ASC
+               AND ($4::text IS NULL OR lower(username) = lower($4))
+               AND ($8::text IS NULL OR lower(user_uuid || ' ' || COALESCE(username,'') || ' ' || COALESCE(email,'') || ' ' || COALESCE(display_name,'')) LIKE '%' || lower($8) || '%')
+               AND timezone = $5
+             ORDER BY attendance_date DESC, username ASC
              LIMIT $6 OFFSET $7`,
             [
                 filter.from?.toISOString().slice(0, 10),
                 filter.to?.toISOString().slice(0, 10),
                 filter.userUuid,
-                filter.roomId,
-                filter.world,
+                filter.username,
+                timezone,
                 filter.limit,
                 filter.offset,
+                filter.search,
             ]
         );
         return result.rows.map((row) => ({
-            date: row.date.toISOString().slice(0, 10),
+            date: row.attendance_date.toISOString().slice(0, 10),
+            timezone: row.timezone,
             userUuid: row.user_uuid,
+            username: row.username,
             email: row.email,
             displayName: row.display_name,
-            world: row.world,
-            roomId: row.room_id,
-            sessionsCount: row.sessions_count,
-            totalDurationSeconds: row.total_duration_seconds,
-            firstJoinAt: row.first_join_at,
-            lastLeaveAt: row.last_leave_at,
-            activeMinutes: row.active_minutes,
+            sessionsCount: row.session_count,
+            mapCount: row.map_count,
+            cursusSessionCount: row.cursus_session_count,
+            totalDurationSeconds: row.unique_connected_seconds,
+            firstJoinAt: row.first_connected_at,
+            lastLeaveAt: row.last_disconnected_at,
+            activeMinutes: Math.ceil(Number(row.unique_connected_seconds ?? 0) / 60),
         }));
+    }
+
+    public async *streamAttendanceReport(
+        filter: Omit<CampusAttendanceFilter, "limit" | "offset">
+    ): AsyncIterable<CampusDailyAttendance> {
+        const pageSize = 500;
+        for (let offset = 0; ; offset += pageSize) {
+            const page = await this.listDailyAttendance({ ...filter, limit: pageSize, offset });
+            yield* page;
+            if (page.length < pageSize) {
+                break;
+            }
+        }
+    }
+
+    public async recalculateUserDates(userUuid: string, dates: string[], timezone: string): Promise<void> {
+        const uniqueDates = Array.from(new Set(dates)).sort();
+        for (const date of uniqueDates) {
+            const start = localDateStartUtc(date, timezone);
+            const end = localDateStartUtc(nextDate(date), timezone);
+            const sessions = await this.loadSessionsForAggregation(userUuid, start, end);
+            const rows = aggregateDailyAttendance(sessions, timezone).filter((row) => row.date === date);
+            const row = rows[0];
+
+            await this.pool.query("BEGIN");
+            try {
+                await this.pool.query(
+                    "DELETE FROM vc_attendance_user_daily_dimensions WHERE user_uuid = $1 AND attendance_date = $2 AND timezone = $3",
+                    [userUuid, date, timezone]
+                );
+                if (!row) {
+                    await this.pool.query(
+                        "DELETE FROM vc_attendance_user_daily WHERE user_uuid = $1 AND attendance_date = $2 AND timezone = $3",
+                        [userUuid, date, timezone]
+                    );
+                    await this.pool.query("COMMIT");
+                    continue;
+                }
+
+                const mapCount = new Set(
+                    sessions
+                        .filter((session) => session.campusMapId !== undefined)
+                        .map((session) => session.campusMapId)
+                ).size;
+                const cursusSessionCount = new Set(
+                    sessions
+                        .filter((session) => session.cursusSessionId !== undefined)
+                        .map((session) => session.cursusSessionId)
+                ).size;
+
+                await this.pool.query(
+                    `INSERT INTO vc_attendance_user_daily
+                        (attendance_date, timezone, user_uuid, username, email, display_name, first_connected_at,
+                         last_disconnected_at, unique_connected_seconds, session_count, map_count,
+                         cursus_session_count, interaction_count, recalculated_at)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,now())
+                     ON CONFLICT (attendance_date, user_uuid, timezone) DO UPDATE SET
+                        username = EXCLUDED.username,
+                        email = EXCLUDED.email,
+                        display_name = EXCLUDED.display_name,
+                        first_connected_at = EXCLUDED.first_connected_at,
+                        last_disconnected_at = EXCLUDED.last_disconnected_at,
+                        unique_connected_seconds = EXCLUDED.unique_connected_seconds,
+                        session_count = EXCLUDED.session_count,
+                        map_count = EXCLUDED.map_count,
+                        cursus_session_count = EXCLUDED.cursus_session_count,
+                        recalculated_at = now()`,
+                    [
+                        row.date,
+                        timezone,
+                        row.userUuid,
+                        row.username ?? row.userUuid,
+                        row.email,
+                        row.displayName,
+                        row.firstJoinAt,
+                        row.lastLeaveAt,
+                        row.totalDurationSeconds,
+                        row.sessionsCount,
+                        mapCount,
+                        cursusSessionCount,
+                    ]
+                );
+                await this.upsertDailyDimensionRows(userUuid, date, timezone, sessions);
+                await this.pool.query("COMMIT");
+            } catch (error) {
+                await this.pool.query("ROLLBACK");
+                throw error;
+            }
+        }
+    }
+
+    public async listUserAttendanceSummaries(
+        filter: CampusAttendanceFilter
+    ): Promise<{ items: UserAttendanceSummary[]; total: number }> {
+        const timezone = filter.timezone ?? VC_REPORT_TIMEZONE;
+        const sourceTable = hasDimensionFilter(filter)
+            ? "vc_attendance_user_daily_dimensions"
+            : `(SELECT attendance_date,
+                       timezone,
+                       user_uuid,
+                       unique_connected_seconds,
+                       session_count,
+                       first_connected_at,
+                       last_disconnected_at,
+                       NULL::bigint AS campus_map_id,
+                       NULL::text AS map_slug,
+                       NULL::bigint AS cursus_id,
+                       NULL::bigint AS cursus_session_id
+                FROM vc_attendance_user_daily)`;
+        const params = [
+            filter.from?.toISOString().slice(0, 10),
+            filter.to?.toISOString().slice(0, 10),
+            filter.username,
+            filter.search,
+            filter.minimumHours ? Math.floor(filter.minimumHours * 3600) : undefined,
+            !!filter.onlineOnly,
+            timezone,
+            filter.limit,
+            filter.offset,
+            filter.campusMapId,
+            filter.mapSlug,
+            filter.cursusId,
+            filter.cursusSessionId,
+            filter.userUuid,
+        ];
+        const result = await this.pool.query(
+            `WITH filtered AS (
+                SELECT d.attendance_date,
+                       d.timezone,
+                       d.user_uuid,
+                       base.username,
+                       base.email,
+                       base.display_name,
+                       d.unique_connected_seconds,
+                       d.session_count,
+                       d.first_connected_at,
+                       d.last_disconnected_at
+                FROM ${sourceTable} d
+                JOIN vc_attendance_user_daily base
+                  ON base.attendance_date = d.attendance_date
+                 AND base.user_uuid = d.user_uuid
+                 AND base.timezone = d.timezone
+                WHERE ($1::date IS NULL OR d.attendance_date >= $1)
+                  AND ($2::date IS NULL OR d.attendance_date <= $2)
+                  AND ($3::text IS NULL OR lower(base.username) = lower($3))
+                  AND ($4::text IS NULL OR lower(d.user_uuid || ' ' || base.username || ' ' || COALESCE(base.email,'') || ' ' || COALESCE(base.display_name,'')) LIKE '%' || lower($4) || '%')
+                  AND d.timezone = $7
+                  AND ($10::bigint IS NULL OR d.campus_map_id = $10)
+                  AND ($11::text IS NULL OR d.map_slug = $11)
+                  AND ($12::bigint IS NULL OR d.cursus_id = $12)
+                  AND ($13::bigint IS NULL OR d.cursus_session_id = $13)
+                  AND ($14::text IS NULL OR d.user_uuid = $14)
+            ),
+            grouped AS (
+                SELECT d.user_uuid,
+                       max(d.username) AS username,
+                       max(d.email) AS email,
+                       max(d.display_name) AS display_name,
+                       count(*)::int AS days_attended,
+                       sum(d.unique_connected_seconds)::int AS total_connected_seconds,
+                       round(avg(d.unique_connected_seconds))::int AS average_daily_seconds,
+                       min(d.first_connected_at) AS first_attendance_at,
+                       max(d.last_disconnected_at) AS last_attendance_at
+                FROM filtered d
+                GROUP BY d.user_uuid
+                HAVING ($5::int IS NULL OR sum(d.unique_connected_seconds) >= $5)
+            ),
+            decorated AS (
+                SELECT g.*,
+                       EXISTS (SELECT 1 FROM vc_attendance_sessions s WHERE s.user_uuid = g.user_uuid AND s.ended_at IS NULL) AS currently_online,
+                       count(*) OVER()::int AS total_count
+                FROM grouped g
+                WHERE ($6::boolean = false OR EXISTS (SELECT 1 FROM vc_attendance_sessions s WHERE s.user_uuid = g.user_uuid AND s.ended_at IS NULL))
+            )
+            SELECT * FROM decorated
+            ORDER BY total_connected_seconds DESC, username ASC
+            LIMIT $8 OFFSET $9`,
+            params
+        );
+        const total = Number(result.rows[0]?.total_count ?? 0);
+        return {
+            total,
+            items: result.rows.map((row) => ({
+                userUuid: row.user_uuid,
+                username: row.username,
+                email: row.email,
+                displayName: row.display_name,
+                daysAttended: Number(row.days_attended ?? 0),
+                totalConnectedSeconds: Number(row.total_connected_seconds ?? 0),
+                averageDailySeconds: Number(row.average_daily_seconds ?? 0),
+                firstAttendanceAt: row.first_attendance_at,
+                lastAttendanceAt: row.last_attendance_at,
+                currentlyOnline: row.currently_online,
+            })),
+        };
+    }
+
+    public async getUserAttendanceCalendar(input: {
+        userUuid: string;
+        month: string;
+        timezone: string;
+        campusMapId?: number;
+        mapSlug?: string;
+        cursusId?: number;
+        cursusSessionId?: number;
+    }): Promise<UserAttendanceCalendar> {
+        const user = await this.getUser(input.userUuid);
+        const from = `${input.month}-01`;
+        const to = nextMonthDate(input.month);
+        const hasFilters = hasDimensionFilter(input);
+        const result = hasFilters
+            ? await this.pool.query(
+                  `SELECT d.attendance_date,
+                          d.timezone,
+                          d.user_uuid,
+                          max(base.username) AS username,
+                          max(base.email) AS email,
+                          max(base.display_name) AS display_name,
+                          sum(d.unique_connected_seconds)::int AS unique_connected_seconds,
+                          sum(d.session_count)::int AS session_count,
+                          min(d.first_connected_at) AS first_connected_at,
+                          max(d.last_disconnected_at) AS last_disconnected_at
+                   FROM vc_attendance_user_daily_dimensions d
+                   JOIN vc_attendance_user_daily base
+                     ON base.attendance_date = d.attendance_date
+                    AND base.user_uuid = d.user_uuid
+                    AND base.timezone = d.timezone
+                   WHERE d.user_uuid = $1
+                     AND d.timezone = $2
+                     AND d.attendance_date >= $3::date
+                     AND d.attendance_date < $4::date
+                     AND ($5::bigint IS NULL OR d.campus_map_id = $5)
+                     AND ($6::text IS NULL OR d.map_slug = $6)
+                     AND ($7::bigint IS NULL OR d.cursus_id = $7)
+                     AND ($8::bigint IS NULL OR d.cursus_session_id = $8)
+                   GROUP BY d.attendance_date, d.timezone, d.user_uuid
+                   ORDER BY d.attendance_date ASC`,
+                  [
+                      input.userUuid,
+                      input.timezone,
+                      from,
+                      to,
+                      input.campusMapId,
+                      input.mapSlug,
+                      input.cursusId,
+                      input.cursusSessionId,
+                  ]
+              )
+            : await this.pool.query(
+                  `SELECT *
+                   FROM vc_attendance_user_daily
+                   WHERE user_uuid = $1
+                     AND timezone = $2
+                     AND attendance_date >= $3::date
+                     AND attendance_date < $4::date
+                   ORDER BY attendance_date ASC`,
+                  [input.userUuid, input.timezone, from, to]
+              );
+        const dimensions = await this.pool.query(
+            `SELECT *
+             FROM vc_attendance_user_daily_dimensions
+             WHERE user_uuid = $1
+               AND timezone = $2
+               AND attendance_date >= $3::date
+               AND attendance_date < $4::date
+               AND ($5::bigint IS NULL OR campus_map_id = $5)
+               AND ($6::text IS NULL OR map_slug = $6)
+               AND ($7::bigint IS NULL OR cursus_id = $7)
+               AND ($8::bigint IS NULL OR cursus_session_id = $8)
+             ORDER BY attendance_date ASC`,
+            [
+                input.userUuid,
+                input.timezone,
+                from,
+                to,
+                input.campusMapId,
+                input.mapSlug,
+                input.cursusId,
+                input.cursusSessionId,
+            ]
+        );
+        const mapsByDate = new Map<string, UserAttendanceCalendar["days"][number]["maps"]>();
+        for (const row of dimensions.rows) {
+            const date = row.attendance_date.toISOString().slice(0, 10);
+            mapsByDate.set(date, [
+                ...(mapsByDate.get(date) ?? []),
+                {
+                    campusMapId: row.campus_map_id,
+                    mapSlug: row.map_slug,
+                    mapName: row.map_name,
+                    connectedSeconds: Number(row.unique_connected_seconds ?? 0),
+                },
+            ]);
+        }
+        const days = result.rows.map((row) => {
+            const date = row.attendance_date.toISOString().slice(0, 10);
+            return {
+                date,
+                connectedSeconds: Number(row.unique_connected_seconds ?? 0),
+                hours: Math.round((Number(row.unique_connected_seconds ?? 0) / 3600) * 100) / 100,
+                sessionCount: Number(row.session_count ?? 0),
+                firstConnectedAt: row.first_connected_at,
+                lastDisconnectedAt: row.last_disconnected_at,
+                maps: mapsByDate.get(date) ?? [],
+            };
+        });
+        const totalConnectedSeconds = days.reduce((sum, day) => sum + day.connectedSeconds, 0);
+        const identity = user ?? {
+            userUuid: input.userUuid,
+            username: result.rows[0]?.username ?? input.userUuid,
+            email: result.rows[0]?.email,
+            displayName: result.rows[0]?.display_name,
+        };
+        return {
+            user: {
+                userUuid: input.userUuid,
+                username: identity.username,
+                email: identity.email,
+                displayName: identity.displayName,
+            },
+            month: input.month,
+            timezone: input.timezone,
+            summary: {
+                daysAttended: days.length,
+                totalConnectedSeconds,
+                averageDailySeconds: days.length ? Math.round(totalConnectedSeconds / days.length) : 0,
+            },
+            days,
+        };
+    }
+
+    public async getUserAttendanceDay(input: {
+        userUuid: string;
+        date: string;
+        timezone: string;
+        campusMapId?: number;
+        mapSlug?: string;
+        cursusId?: number;
+        cursusSessionId?: number;
+    }): Promise<UserAttendanceDayDetail> {
+        const start = localDateStartUtc(input.date, input.timezone);
+        const end = localDateStartUtc(nextDate(input.date), input.timezone);
+        const sessions = await this.listSessions({
+            userUuid: input.userUuid,
+            from: start,
+            to: end,
+            campusMapId: input.campusMapId,
+            mapSlug: input.mapSlug,
+            cursusId: input.cursusId,
+            cursusSessionId: input.cursusSessionId,
+            limit: 10000,
+            offset: 0,
+        });
+        const parts = sessions.flatMap((session) => {
+            const sessionStart = session.connectedAt ?? session.startedAt;
+            const sessionEnd = session.endedAt ?? session.lastHeartbeatAt ?? new Date();
+            return splitIntervalByLocalDate(sessionStart, sessionEnd, input.timezone)
+                .filter((part) => part.date === input.date)
+                .map((part) => ({ start: part.start, end: part.end }));
+        });
+        const intervals = mergeIntervals(parts).map((interval) => ({
+            start: interval.start,
+            end: interval.end,
+            connectedSeconds: Math.floor((interval.end.getTime() - interval.start.getTime()) / 1000),
+        }));
+        const dimensions = await this.pool.query(
+            `SELECT *
+             FROM vc_attendance_user_daily_dimensions
+             WHERE user_uuid = $1
+               AND attendance_date = $2::date
+               AND timezone = $3
+               AND ($4::bigint IS NULL OR campus_map_id = $4)
+               AND ($5::text IS NULL OR map_slug = $5)
+               AND ($6::bigint IS NULL OR cursus_id = $6)
+               AND ($7::bigint IS NULL OR cursus_session_id = $7)`,
+            [
+                input.userUuid,
+                input.date,
+                input.timezone,
+                input.campusMapId,
+                input.mapSlug,
+                input.cursusId,
+                input.cursusSessionId,
+            ]
+        );
+        const interactions = await this.pool.query(
+            `SELECT count(*)::int AS count
+             FROM vc_interaction_events
+             WHERE actor_user_uuid = $1
+               AND occurred_at >= $2
+               AND occurred_at < $3
+               AND (($4::bigint IS NULL AND $5::text IS NULL AND $6::bigint IS NULL AND $7::bigint IS NULL) OR EXISTS (
+                   SELECT 1
+                   FROM vc_attendance_sessions s
+                   WHERE s.user_uuid = vc_interaction_events.actor_user_uuid
+                     AND vc_interaction_events.occurred_at >= COALESCE(s.connected_at, s.started_at)
+                     AND vc_interaction_events.occurred_at <= COALESCE(s.ended_at, s.last_heartbeat_at + interval '180 seconds', now())
+                     AND ($4::bigint IS NULL OR s.campus_map_id = $4)
+                     AND ($5::text IS NULL OR s.map_slug = $5)
+                     AND ($6::bigint IS NULL OR s.cursus_id = $6)
+                     AND ($7::bigint IS NULL OR s.cursus_session_id = $7)
+               ))`,
+            [input.userUuid, start, end, input.campusMapId, input.mapSlug, input.cursusId, input.cursusSessionId]
+        );
+        const identity = sessions[0];
+        return {
+            date: input.date,
+            timezone: input.timezone,
+            userUuid: input.userUuid,
+            username: identity?.username ?? input.userUuid,
+            connectedSeconds: intervals.reduce((sum, interval) => sum + interval.connectedSeconds, 0),
+            intervals,
+            sessions,
+            maps: dimensions.rows.map((row) => ({
+                campusMapId: row.campus_map_id,
+                mapSlug: row.map_slug,
+                mapName: row.map_name,
+                connectedSeconds: Number(row.unique_connected_seconds ?? 0),
+            })),
+            cursusSessions: dimensions.rows.map((row) => ({
+                cursusSessionId: row.cursus_session_id,
+                cursusSessionName: row.cursus_session_name,
+                connectedSeconds: Number(row.unique_connected_seconds ?? 0),
+            })),
+            interactionCount: Number(interactions.rows[0]?.count ?? 0),
+            hasOpenSession: sessions.some((session) => !session.endedAt),
+        };
+    }
+
+    public async getAttendanceDashboard(filter: CampusAttendanceFilter): Promise<AttendanceDashboard> {
+        const timezone = filter.timezone ?? VC_REPORT_TIMEZONE;
+        const from = filter.from?.toISOString().slice(0, 10);
+        const to = filter.to?.toISOString().slice(0, 10);
+        const sourceTable = hasDimensionFilter(filter)
+            ? "vc_attendance_user_daily_dimensions"
+            : `(SELECT attendance_date,
+                       timezone,
+                       user_uuid,
+                       unique_connected_seconds,
+                       session_count,
+                       first_connected_at,
+                       last_disconnected_at,
+                       NULL::bigint AS campus_map_id,
+                       NULL::text AS map_slug,
+                       NULL::bigint AS cursus_id,
+                       NULL::bigint AS cursus_session_id
+                FROM vc_attendance_user_daily)`;
+        const [
+            totals,
+            dailyTrend,
+            dailyInteractions,
+            peakConcurrency,
+            activityTimeline,
+            topUsers,
+            maps,
+            cursusSessions,
+            interactions,
+        ] = await Promise.all([
+            this.pool.query(
+                `WITH users AS (
+                    SELECT d.user_uuid, sum(d.unique_connected_seconds)::int AS seconds
+                    FROM ${sourceTable} d
+                    JOIN vc_attendance_user_daily base
+                      ON base.attendance_date = d.attendance_date
+                     AND base.user_uuid = d.user_uuid
+                     AND base.timezone = d.timezone
+                    WHERE ($1::date IS NULL OR d.attendance_date >= $1)
+                      AND ($2::date IS NULL OR d.attendance_date <= $2)
+                      AND ($3::text IS NULL OR d.user_uuid = $3)
+                      AND ($4::text IS NULL OR lower(base.username) = lower($4))
+                      AND d.timezone = $5
+                      AND ($6::bigint IS NULL OR d.campus_map_id = $6)
+                      AND ($7::text IS NULL OR d.map_slug = $7)
+                      AND ($8::bigint IS NULL OR d.cursus_id = $8)
+                      AND ($9::bigint IS NULL OR d.cursus_session_id = $9)
+                    GROUP BY d.user_uuid
+                )
+                SELECT count(*)::int AS unique_attendees,
+                       COALESCE(sum(seconds), 0)::int AS connected_seconds,
+                       COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds), 0)::int AS median_seconds
+                FROM users`,
+                [
+                    from,
+                    to,
+                    filter.userUuid,
+                    filter.username,
+                    timezone,
+                    filter.campusMapId,
+                    filter.mapSlug,
+                    filter.cursusId,
+                    filter.cursusSessionId,
+                ]
+            ),
+            this.pool.query(
+                `SELECT d.attendance_date,
+                        count(DISTINCT d.user_uuid)::int AS unique_attendees,
+                        sum(d.unique_connected_seconds)::int AS connected_seconds,
+                        sum(d.session_count)::int AS sessions
+                 FROM ${sourceTable} d
+                 JOIN vc_attendance_user_daily base
+                   ON base.attendance_date = d.attendance_date
+                  AND base.user_uuid = d.user_uuid
+                  AND base.timezone = d.timezone
+                 WHERE ($1::date IS NULL OR d.attendance_date >= $1)
+                   AND ($2::date IS NULL OR d.attendance_date <= $2)
+                   AND ($3::text IS NULL OR d.user_uuid = $3)
+                   AND ($4::text IS NULL OR lower(base.username) = lower($4))
+                   AND d.timezone = $5
+                   AND ($6::bigint IS NULL OR d.campus_map_id = $6)
+                   AND ($7::text IS NULL OR d.map_slug = $7)
+                   AND ($8::bigint IS NULL OR d.cursus_id = $8)
+                   AND ($9::bigint IS NULL OR d.cursus_session_id = $9)
+                 GROUP BY d.attendance_date
+                 ORDER BY d.attendance_date ASC`,
+                [
+                    from,
+                    to,
+                    filter.userUuid,
+                    filter.username,
+                    timezone,
+                    filter.campusMapId,
+                    filter.mapSlug,
+                    filter.cursusId,
+                    filter.cursusSessionId,
+                ]
+            ),
+            this.pool.query(
+                `SELECT (occurred_at AT TIME ZONE $3)::date AS activity_date,
+                        count(*)::int AS interactions
+                 FROM vc_interaction_events
+                 WHERE ($1::date IS NULL OR (occurred_at AT TIME ZONE $3)::date >= $1)
+                   AND ($2::date IS NULL OR (occurred_at AT TIME ZONE $3)::date <= $2)
+                   AND ($4::text IS NULL OR actor_user_uuid = $4)
+                   AND ($5::text IS NULL OR room_id = $5)
+                   AND ($6::text IS NULL OR world = $6)
+                   AND (($7::bigint IS NULL AND $8::text IS NULL AND $9::bigint IS NULL AND $10::bigint IS NULL) OR EXISTS (
+                       SELECT 1
+                       FROM vc_attendance_sessions s
+                       WHERE s.user_uuid = vc_interaction_events.actor_user_uuid
+                         AND vc_interaction_events.occurred_at >= COALESCE(s.connected_at, s.started_at)
+                         AND vc_interaction_events.occurred_at <= COALESCE(s.ended_at, s.last_heartbeat_at + interval '180 seconds', now())
+                         AND ($7::bigint IS NULL OR s.campus_map_id = $7)
+                         AND ($8::text IS NULL OR s.map_slug = $8)
+                         AND ($9::bigint IS NULL OR s.cursus_id = $9)
+                         AND ($10::bigint IS NULL OR s.cursus_session_id = $10)
+                   ))
+                 GROUP BY activity_date`,
+                [
+                    from,
+                    to,
+                    timezone,
+                    filter.userUuid,
+                    filter.roomId,
+                    filter.world,
+                    filter.campusMapId,
+                    filter.mapSlug,
+                    filter.cursusId,
+                    filter.cursusSessionId,
+                ]
+            ),
+            this.pool.query(
+                `WITH session_windows AS (
+                    SELECT GREATEST(COALESCE(connected_at, started_at), COALESCE($1::timestamptz, '-infinity'::timestamptz)) AS started,
+                           LEAST(
+                               COALESCE(ended_at, last_heartbeat_at + make_interval(secs => $11::int), now()),
+                               COALESCE($2::timestamptz, 'infinity'::timestamptz)
+                           ) AS ended
+                    FROM vc_attendance_sessions
+                    WHERE join_status IN ('connected', 'closed', 'expired')
+                      AND ($1::timestamptz IS NULL OR COALESCE(ended_at, last_heartbeat_at + make_interval(secs => $11::int), now()) >= $1)
+                      AND ($2::timestamptz IS NULL OR COALESCE(connected_at, started_at) <= $2)
+                      AND ($3::text IS NULL OR user_uuid = $3)
+                      AND ($4::text IS NULL OR lower(username) = lower($4))
+                      AND ($5::text IS NULL OR room_id = $5)
+                      AND ($6::text IS NULL OR world = $6)
+                      AND ($7::bigint IS NULL OR campus_map_id = $7)
+                      AND ($8::text IS NULL OR map_slug = $8)
+                      AND ($9::bigint IS NULL OR cursus_id = $9)
+                      AND ($10::bigint IS NULL OR cursus_session_id = $10)
+                ),
+                events AS (
+                    SELECT started AS ts, 1 AS delta FROM session_windows WHERE ended > started
+                    UNION ALL
+                    SELECT ended AS ts, -1 AS delta FROM session_windows WHERE ended > started
+                ),
+                running(concurrent_users) AS (
+                    SELECT sum(delta) OVER (ORDER BY ts ASC, delta DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+                    FROM events
+                )
+                SELECT COALESCE(max(running.concurrent_users), 0)::int AS peak
+                FROM running`,
+                [
+                    filter.from,
+                    filter.to,
+                    filter.userUuid,
+                    filter.username,
+                    filter.roomId,
+                    filter.world,
+                    filter.campusMapId,
+                    filter.mapSlug,
+                    filter.cursusId,
+                    filter.cursusSessionId,
+                    ATTENDANCE_SESSION_STALE_AFTER_SECONDS,
+                ]
+            ),
+            this.pool.query(
+                `SELECT date_trunc('hour', occurred_at) AS occurred_at,
+                        event_type,
+                        count(*)::int AS count
+                 FROM vc_interaction_events
+                 WHERE ($1::timestamptz IS NULL OR occurred_at >= $1)
+                   AND ($2::timestamptz IS NULL OR occurred_at <= $2)
+                   AND ($3::text IS NULL OR actor_user_uuid = $3)
+                   AND ($4::text IS NULL OR room_id = $4)
+                   AND ($5::text IS NULL OR world = $5)
+                   AND (($6::bigint IS NULL AND $7::text IS NULL AND $8::bigint IS NULL AND $9::bigint IS NULL) OR EXISTS (
+                       SELECT 1
+                       FROM vc_attendance_sessions s
+                       WHERE s.user_uuid = vc_interaction_events.actor_user_uuid
+                         AND vc_interaction_events.occurred_at >= COALESCE(s.connected_at, s.started_at)
+                         AND vc_interaction_events.occurred_at <= COALESCE(s.ended_at, s.last_heartbeat_at + interval '180 seconds', now())
+                         AND ($6::bigint IS NULL OR s.campus_map_id = $6)
+                         AND ($7::text IS NULL OR s.map_slug = $7)
+                         AND ($8::bigint IS NULL OR s.cursus_id = $8)
+                         AND ($9::bigint IS NULL OR s.cursus_session_id = $9)
+                   ))
+                 GROUP BY date_trunc('hour', occurred_at), event_type
+                 ORDER BY occurred_at ASC, event_type ASC
+                 LIMIT 500`,
+                [
+                    filter.from,
+                    filter.to,
+                    filter.userUuid,
+                    filter.roomId,
+                    filter.world,
+                    filter.campusMapId,
+                    filter.mapSlug,
+                    filter.cursusId,
+                    filter.cursusSessionId,
+                ]
+            ),
+            this.listUserAttendanceSummaries({ ...filter, timezone, limit: 10, offset: 0 }),
+            this.getAttendanceByMap({ ...filter, timezone }),
+            this.getAttendanceByCursusSession({ ...filter, timezone }),
+            this.pool.query(
+                `SELECT count(*)::int AS count
+                 FROM vc_interaction_events
+                 WHERE ($1::timestamptz IS NULL OR occurred_at >= $1)
+                   AND ($2::timestamptz IS NULL OR occurred_at <= $2)
+                   AND ($3::text IS NULL OR actor_user_uuid = $3)
+                   AND ($4::text IS NULL OR room_id = $4)
+                   AND ($5::text IS NULL OR world = $5)
+                   AND (($6::bigint IS NULL AND $7::text IS NULL AND $8::bigint IS NULL AND $9::bigint IS NULL) OR EXISTS (
+                       SELECT 1
+                       FROM vc_attendance_sessions s
+                       WHERE s.user_uuid = vc_interaction_events.actor_user_uuid
+                         AND vc_interaction_events.occurred_at >= COALESCE(s.connected_at, s.started_at)
+                         AND vc_interaction_events.occurred_at <= COALESCE(s.ended_at, s.last_heartbeat_at + interval '180 seconds', now())
+                         AND ($6::bigint IS NULL OR s.campus_map_id = $6)
+                         AND ($7::text IS NULL OR s.map_slug = $7)
+                         AND ($8::bigint IS NULL OR s.cursus_id = $8)
+                         AND ($9::bigint IS NULL OR s.cursus_session_id = $9)
+                   ))`,
+                [
+                    filter.from,
+                    filter.to,
+                    filter.userUuid,
+                    filter.roomId,
+                    filter.world,
+                    filter.campusMapId,
+                    filter.mapSlug,
+                    filter.cursusId,
+                    filter.cursusSessionId,
+                ]
+            ),
+        ]);
+        const connectedSeconds = Number(totals.rows[0]?.connected_seconds ?? 0);
+        const uniqueAttendees = Number(totals.rows[0]?.unique_attendees ?? 0);
+        const live = await this.listSessions({ ...filter, activeOnly: true, limit: 10000, offset: 0 });
+        const dailyInteractionsByDate = new Map(
+            dailyInteractions.rows.map((row) => [
+                row.activity_date instanceof Date
+                    ? row.activity_date.toISOString().slice(0, 10)
+                    : String(row.activity_date),
+                Number(row.interactions ?? 0),
+            ])
+        );
+        return {
+            uniqueAttendees,
+            connectedHours: Math.round((connectedSeconds / 3600) * 100) / 100,
+            activeUsersNow: new Set(live.map((session) => session.userUuid)).size,
+            attendanceDays: dailyTrend.rows.length,
+            averageHoursPerAttendee: uniqueAttendees
+                ? Math.round((connectedSeconds / uniqueAttendees / 3600) * 100) / 100
+                : 0,
+            medianHoursPerAttendee: Math.round((Number(totals.rows[0]?.median_seconds ?? 0) / 3600) * 100) / 100,
+            peakConcurrentUsers: Number(peakConcurrency.rows[0]?.peak ?? 0),
+            totalSessions: dailyTrend.rows.reduce((sum, row) => sum + Number(row.sessions ?? 0), 0),
+            totalInteractions: Number(interactions.rows[0]?.count ?? 0),
+            dailyTrend: dailyTrend.rows.map((row) => ({
+                date: row.attendance_date.toISOString().slice(0, 10),
+                uniqueAttendees: Number(row.unique_attendees ?? 0),
+                connectedSeconds: Number(row.connected_seconds ?? 0),
+                sessions: Number(row.sessions ?? 0),
+                interactions: dailyInteractionsByDate.get(row.attendance_date.toISOString().slice(0, 10)) ?? 0,
+            })),
+            maps,
+            cursusSessions,
+            topUsers: topUsers.items,
+            activityTimeline: activityTimeline.rows.map((row) => ({
+                occurredAt: row.occurred_at,
+                eventType: row.event_type,
+                count: Number(row.count ?? 0),
+            })),
+        };
+    }
+
+    public async getAttendanceByMap(filter: CampusAttendanceFilter): Promise<MapAttendanceSummary[]> {
+        const timezone = filter.timezone ?? VC_REPORT_TIMEZONE;
+        const result = await this.pool.query(
+            `WITH attendance AS (
+                SELECT d.campus_map_id, d.map_slug, d.map_name,
+                    count(DISTINCT d.user_uuid)::int AS unique_attendees,
+                    sum(d.unique_connected_seconds)::int AS connected_seconds,
+                    sum(d.session_count)::int AS session_count,
+                    min(d.first_connected_at) AS first_activity_at,
+                    max(d.last_disconnected_at) AS last_activity_at
+                FROM vc_attendance_user_daily_dimensions d
+                JOIN vc_attendance_user_daily base
+                  ON base.attendance_date = d.attendance_date
+                 AND base.user_uuid = d.user_uuid
+                 AND base.timezone = d.timezone
+                WHERE ($1::date IS NULL OR d.attendance_date >= $1)
+                  AND ($2::date IS NULL OR d.attendance_date <= $2)
+                  AND ($3::bigint IS NULL OR d.campus_map_id = $3)
+                  AND ($4::bigint IS NULL OR d.cursus_id = $4)
+                  AND ($5::bigint IS NULL OR d.cursus_session_id = $5)
+                  AND d.timezone = $6
+                  AND ($11::text IS NULL OR d.map_slug = $11)
+                  AND ($12::text IS NULL OR d.user_uuid = $12)
+                  AND ($13::text IS NULL OR lower(base.username) = lower($13))
+                  AND ($14::text IS NULL OR lower(d.user_uuid || ' ' || base.username || ' ' || COALESCE(base.email,'') || ' ' || COALESCE(base.display_name,'')) LIKE '%' || lower($14) || '%')
+                GROUP BY d.campus_map_id, d.map_slug, d.map_name
+            ),
+            interaction_counts AS (
+                SELECT s.campus_map_id, s.map_slug, count(DISTINCT e.event_id)::int AS interaction_count
+                FROM vc_interaction_events e
+                JOIN vc_attendance_sessions s
+                  ON s.user_uuid = e.actor_user_uuid
+                 AND e.occurred_at >= COALESCE(s.connected_at, s.started_at)
+                 AND e.occurred_at <= COALESCE(s.ended_at, s.last_heartbeat_at + interval '180 seconds', now())
+                WHERE s.campus_map_id IS NOT NULL
+                  AND ($7::timestamptz IS NULL OR e.occurred_at >= $7)
+                  AND ($8::timestamptz IS NULL OR e.occurred_at <= $8)
+	                  AND ($3::bigint IS NULL OR s.campus_map_id = $3)
+	                  AND ($4::bigint IS NULL OR s.cursus_id = $4)
+	                  AND ($5::bigint IS NULL OR s.cursus_session_id = $5)
+	                  AND ($9::text IS NULL OR e.room_id = $9)
+	                  AND ($10::text IS NULL OR e.world = $10)
+	                  AND ($11::text IS NULL OR s.map_slug = $11)
+	                  AND ($12::text IS NULL OR e.actor_user_uuid = $12)
+	                  AND ($13::text IS NULL OR lower(s.username) = lower($13))
+                GROUP BY s.campus_map_id, s.map_slug
+            )
+            SELECT attendance.*,
+                   COALESCE(interaction_counts.interaction_count, 0)::int AS interaction_count
+            FROM attendance
+            LEFT JOIN interaction_counts
+              ON interaction_counts.campus_map_id IS NOT DISTINCT FROM attendance.campus_map_id
+             AND interaction_counts.map_slug IS NOT DISTINCT FROM attendance.map_slug
+            ORDER BY connected_seconds DESC NULLS LAST
+            LIMIT 100`,
+            [
+                filter.from?.toISOString().slice(0, 10),
+                filter.to?.toISOString().slice(0, 10),
+                filter.campusMapId,
+                filter.cursusId,
+                filter.cursusSessionId,
+                timezone,
+                filter.from,
+                filter.to,
+                filter.roomId,
+                filter.world,
+                filter.mapSlug,
+                filter.userUuid,
+                filter.username,
+                filter.search,
+            ]
+        );
+        const live = await this.getLiveSessions();
+        return result.rows.map((row) => {
+            const connectedSeconds = Number(row.connected_seconds ?? 0);
+            const uniqueAttendees = Number(row.unique_attendees ?? 0);
+            return {
+                campusMapId: row.campus_map_id,
+                mapSlug: row.map_slug,
+                mapName: row.map_name,
+                uniqueAttendees,
+                activeUsersNow: new Set(
+                    live
+                        .filter((session) => session.campusMapId === row.campus_map_id)
+                        .map((session) => session.userUuid)
+                ).size,
+                connectedSeconds,
+                connectedHours: Math.round((connectedSeconds / 3600) * 100) / 100,
+                sessionCount: Number(row.session_count ?? 0),
+                averageHoursPerAttendee: uniqueAttendees
+                    ? Math.round((connectedSeconds / uniqueAttendees / 3600) * 100) / 100
+                    : 0,
+                interactionCount: Number(row.interaction_count ?? 0),
+                firstActivityAt: row.first_activity_at,
+                lastActivityAt: row.last_activity_at,
+            };
+        });
+    }
+
+    public async getAttendanceByCursusSession(
+        filter: CampusAttendanceFilter
+    ): Promise<CursusSessionAttendanceSummary[]> {
+        const timezone = filter.timezone ?? VC_REPORT_TIMEZONE;
+        const result = await this.pool.query(
+            `WITH attendance AS (
+                SELECT d.cursus_id, d.cursus_name, d.cursus_session_id, d.cursus_session_name,
+                    max(d.campus_map_id) AS campus_map_id,
+                    max(d.map_name) AS map_name,
+                    count(DISTINCT d.user_uuid)::int AS unique_attendees,
+                    sum(d.unique_connected_seconds)::int AS connected_seconds,
+                    sum(d.session_count)::int AS session_count,
+                    count(DISTINCT d.attendance_date)::int AS days
+                FROM vc_attendance_user_daily_dimensions d
+                JOIN vc_attendance_user_daily base
+                  ON base.attendance_date = d.attendance_date
+                 AND base.user_uuid = d.user_uuid
+                 AND base.timezone = d.timezone
+                WHERE ($1::date IS NULL OR d.attendance_date >= $1)
+                  AND ($2::date IS NULL OR d.attendance_date <= $2)
+                  AND ($3::bigint IS NULL OR d.campus_map_id = $3)
+                  AND ($4::bigint IS NULL OR d.cursus_id = $4)
+                  AND ($5::bigint IS NULL OR d.cursus_session_id = $5)
+                  AND d.timezone = $6
+                  AND ($11::text IS NULL OR d.map_slug = $11)
+                  AND ($12::text IS NULL OR d.user_uuid = $12)
+                  AND ($13::text IS NULL OR lower(base.username) = lower($13))
+                  AND ($14::text IS NULL OR lower(d.user_uuid || ' ' || base.username || ' ' || COALESCE(base.email,'') || ' ' || COALESCE(base.display_name,'')) LIKE '%' || lower($14) || '%')
+                GROUP BY d.cursus_id, d.cursus_name, d.cursus_session_id, d.cursus_session_name
+            ),
+            interaction_counts AS (
+                SELECT s.cursus_id, s.cursus_session_id, count(DISTINCT e.event_id)::int AS interaction_count
+                FROM vc_interaction_events e
+                JOIN vc_attendance_sessions s
+                  ON s.user_uuid = e.actor_user_uuid
+                 AND e.occurred_at >= COALESCE(s.connected_at, s.started_at)
+                 AND e.occurred_at <= COALESCE(s.ended_at, s.last_heartbeat_at + interval '180 seconds', now())
+                WHERE s.cursus_session_id IS NOT NULL
+                  AND ($7::timestamptz IS NULL OR e.occurred_at >= $7)
+                  AND ($8::timestamptz IS NULL OR e.occurred_at <= $8)
+	                  AND ($3::bigint IS NULL OR s.campus_map_id = $3)
+	                  AND ($4::bigint IS NULL OR s.cursus_id = $4)
+	                  AND ($5::bigint IS NULL OR s.cursus_session_id = $5)
+	                  AND ($9::text IS NULL OR e.room_id = $9)
+	                  AND ($10::text IS NULL OR e.world = $10)
+	                  AND ($11::text IS NULL OR s.map_slug = $11)
+	                  AND ($12::text IS NULL OR e.actor_user_uuid = $12)
+	                  AND ($13::text IS NULL OR lower(s.username) = lower($13))
+                GROUP BY s.cursus_id, s.cursus_session_id
+            )
+            SELECT attendance.*,
+                   COALESCE(interaction_counts.interaction_count, 0)::int AS interaction_count
+            FROM attendance
+            LEFT JOIN interaction_counts
+              ON interaction_counts.cursus_id IS NOT DISTINCT FROM attendance.cursus_id
+             AND interaction_counts.cursus_session_id IS NOT DISTINCT FROM attendance.cursus_session_id
+            ORDER BY connected_seconds DESC NULLS LAST
+            LIMIT 100`,
+            [
+                filter.from?.toISOString().slice(0, 10),
+                filter.to?.toISOString().slice(0, 10),
+                filter.campusMapId,
+                filter.cursusId,
+                filter.cursusSessionId,
+                timezone,
+                filter.from,
+                filter.to,
+                filter.roomId,
+                filter.world,
+                filter.mapSlug,
+                filter.userUuid,
+                filter.username,
+                filter.search,
+            ]
+        );
+        const live = await this.getLiveSessions();
+        return result.rows.map((row) => {
+            const connectedSeconds = Number(row.connected_seconds ?? 0);
+            return {
+                cursusId: row.cursus_id,
+                cursusName: row.cursus_name,
+                cursusSessionId: row.cursus_session_id,
+                cursusSessionName: row.cursus_session_name,
+                campusMapId: row.campus_map_id,
+                mapName: row.map_name,
+                uniqueAttendees: Number(row.unique_attendees ?? 0),
+                activeUsersNow: new Set(
+                    live
+                        .filter((session) => session.cursusSessionId === row.cursus_session_id)
+                        .map((session) => session.userUuid)
+                ).size,
+                connectedSeconds,
+                connectedHours: Math.round((connectedSeconds / 3600) * 100) / 100,
+                averageDailyAttendance: Number(row.days ?? 0)
+                    ? Math.round((Number(row.unique_attendees ?? 0) / Number(row.days ?? 1)) * 100) / 100
+                    : 0,
+                sessionCount: Number(row.session_count ?? 0),
+                interactionCount: Number(row.interaction_count ?? 0),
+            };
+        });
+    }
+
+    public async finalizeStaleSessions(now: Date): Promise<number> {
+        const result = await this.pool.query(
+            `UPDATE vc_attendance_sessions
+             SET ended_at = last_heartbeat_at,
+                 close_reason = 'stale_heartbeat',
+                 duration_seconds = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (last_heartbeat_at - COALESCE(connected_at, started_at))))::int),
+                 join_status = 'expired',
+                 updated_at = now()
+             WHERE ended_at IS NULL
+               AND last_heartbeat_at IS NOT NULL
+               AND last_heartbeat_at + make_interval(secs => $2::int) <= $1
+             RETURNING user_uuid, COALESCE(connected_at, started_at) AS started, ended_at`,
+            [now, ATTENDANCE_SESSION_STALE_AFTER_SECONDS]
+        );
+        const affected = new Map<string, Set<string>>();
+        for (const row of result.rows) {
+            const dates = affectedLocalDates(row.started, row.ended_at, VC_REPORT_TIMEZONE);
+            const set = affected.get(row.user_uuid) ?? new Set<string>();
+            dates.forEach((date) => set.add(date));
+            affected.set(row.user_uuid, set);
+        }
+        for (const [userUuid, dates] of affected.entries()) {
+            await this.recalculateUserDates(userUuid, Array.from(dates), VC_REPORT_TIMEZONE);
+        }
+        return result.rowCount ?? 0;
+    }
+
+    private async upsertDailyDimensionRows(
+        userUuid: string,
+        date: string,
+        timezone: string,
+        sessions: CampusAttendanceSession[]
+    ): Promise<void> {
+        const dimensions = new Map<string, CampusAttendanceSession[]>();
+        for (const session of sessions) {
+            const key = [
+                session.campusMapId ?? "",
+                session.mapSlug ?? "",
+                session.cursusId ?? "",
+                session.cursusSessionId ?? "",
+            ].join(":");
+            dimensions.set(key, [...(dimensions.get(key) ?? []), session]);
+        }
+
+        for (const dimensionSessions of dimensions.values()) {
+            const row = aggregateDailyAttendance(dimensionSessions, timezone).find((entry) => entry.date === date);
+            if (!row) {
+                continue;
+            }
+            const dimension = dimensionSessions[0];
+            await this.pool.query(
+                `INSERT INTO vc_attendance_user_daily_dimensions
+                    (attendance_date, timezone, user_uuid, campus_map_id, map_slug, map_name, cursus_id, cursus_name,
+                     cursus_session_id, cursus_session_name, unique_connected_seconds, session_count,
+                     first_connected_at, last_disconnected_at)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+                [
+                    date,
+                    timezone,
+                    userUuid,
+                    dimension.campusMapId,
+                    dimension.mapSlug,
+                    dimension.mapName,
+                    dimension.cursusId,
+                    dimension.cursusName,
+                    dimension.cursusSessionId,
+                    dimension.cursusSessionName,
+                    row.totalDurationSeconds,
+                    row.sessionsCount,
+                    row.firstJoinAt,
+                    row.lastLeaveAt,
+                ]
+            );
+        }
     }
 
     public async assignTag(tag: CampusUserTag): Promise<void> {
@@ -319,7 +1478,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     public async listUsers(filter: CampusUserFilter): Promise<CampusKnownUser[]> {
         const result = await this.pool.query(
             `SELECT u.* FROM vc_users u
-             WHERE ($1::text IS NULL OR lower(u.user_uuid || ' ' || COALESCE(u.email,'') || ' ' || u.display_name) LIKE '%' || lower($1) || '%')
+             WHERE ($1::text IS NULL OR lower(u.user_uuid || ' ' || COALESCE(u.username,'') || ' ' || COALESCE(u.email,'') || ' ' || u.display_name) LIKE '%' || lower($1) || '%')
                AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM vc_user_tags t WHERE t.user_uuid = u.user_uuid AND t.tag = $2 AND t.is_active = true))
                AND ($3::boolean = false OR EXISTS (SELECT 1 FROM vc_user_tags t WHERE t.user_uuid = u.user_uuid AND t.tag = 'staff' AND t.is_active = true))
                AND ($4::boolean = false OR EXISTS (SELECT 1 FROM vc_attendance_sessions s WHERE s.user_uuid = u.user_uuid AND s.ended_at IS NULL))
@@ -513,14 +1672,73 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
             ]
         );
     }
+
+    private async loadSessionsForAggregation(
+        userUuid: string,
+        start: Date,
+        end: Date
+    ): Promise<CampusAttendanceSession[]> {
+        const result = await this.pool.query(
+            `SELECT * FROM vc_attendance_sessions
+             WHERE user_uuid = $1
+               AND join_status IN ('connected', 'closed', 'expired')
+               AND COALESCE(connected_at, started_at) < $3
+               AND COALESCE(ended_at, last_heartbeat_at + make_interval(secs => $4::int), now()) > $2`,
+            [userUuid, start, end, ATTENDANCE_SESSION_STALE_AFTER_SECONDS]
+        );
+        return result.rows.map(rowToSession);
+    }
+
+    private async backfillAttendanceV2IfNeeded(): Promise<void> {
+        const state = await this.pool.query(
+            `SELECT
+                (SELECT count(*)::int FROM vc_attendance_sessions WHERE ended_at IS NOT NULL) AS raw_count,
+                (SELECT count(*)::int FROM vc_attendance_user_daily) AS daily_count`
+        );
+        if (Number(state.rows[0]?.raw_count ?? 0) === 0 || Number(state.rows[0]?.daily_count ?? 0) > 0) {
+            return;
+        }
+
+        const sessions = await this.pool.query(
+            `SELECT user_uuid, COALESCE(connected_at, started_at) AS started, ended_at
+             FROM vc_attendance_sessions
+             WHERE ended_at IS NOT NULL
+               AND join_status IN ('connected', 'closed', 'expired')`
+        );
+        const affected = new Map<string, Set<string>>();
+        for (const row of sessions.rows) {
+            const dates = affectedLocalDates(row.started, row.ended_at, VC_REPORT_TIMEZONE);
+            const set = affected.get(row.user_uuid) ?? new Set<string>();
+            dates.forEach((date) => set.add(date));
+            affected.set(row.user_uuid, set);
+        }
+        for (const [userUuid, dates] of affected.entries()) {
+            await this.recalculateUserDates(userUuid, Array.from(dates), VC_REPORT_TIMEZONE);
+        }
+    }
+}
+
+function nextDate(date: string): string {
+    const [year, month, day] = date.split("-").map(Number);
+    return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+}
+
+function nextMonthDate(month: string): string {
+    const [year, monthNumber] = month.split("-").map(Number);
+    return new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
 }
 
 function rowToUser(row: RowRecord): CampusKnownUser {
     return {
         userUuid: row.user_uuid as string,
+        username: (row.username as string | undefined) ?? (row.user_uuid as string),
         email: row.email as string | undefined,
         displayName: row.display_name as string,
         avatarName: row.avatar_name as string | undefined,
+        cursusId: row.cursus_id as number | undefined,
+        cursusSessionId: row.cursus_session_id as number | undefined,
+        cursusName: row.cursus_name as string | undefined,
+        cursusSessionName: row.cursus_session_name as string | undefined,
         firstSeenAt: row.first_seen_at as Date,
         lastSeenAt: row.last_seen_at as Date,
         lastRoomId: row.last_room_id as string | undefined,
@@ -535,13 +1753,22 @@ function rowToSession(row: RowRecord): CampusAttendanceSession {
     return {
         sessionId: row.session_id as string,
         userUuid: row.user_uuid as string,
+        username: (row.username as string | undefined) ?? (row.user_uuid as string),
         email: row.email as string | undefined,
         displayName: row.display_name as string,
         roomId: row.room_id as string,
         roomName: (row.room_name as string | undefined) ?? (row.room_id as string),
         world: row.world as string,
+        campusMapId: row.campus_map_id as number | undefined,
+        mapSlug: row.map_slug as string | undefined,
+        mapName: row.map_name as string | undefined,
+        cursusId: row.cursus_id as number | undefined,
+        cursusName: row.cursus_name as string | undefined,
+        cursusSessionId: row.cursus_session_id as number | undefined,
+        cursusSessionName: row.cursus_session_name as string | undefined,
         tabId: row.tab_id as string | undefined,
         startedAt: row.started_at as Date,
+        connectedAt: row.connected_at as Date | undefined,
         endedAt: row.ended_at as Date | undefined,
         durationSeconds: row.duration_seconds as number | undefined,
         closeReason: row.close_reason as string | undefined,
@@ -551,12 +1778,22 @@ function rowToSession(row: RowRecord): CampusAttendanceSession {
         microphoneInitialState: row.microphone_initial_state as boolean,
         lastCameraState: (row.last_camera_state as boolean | undefined) ?? false,
         lastMicrophoneState: (row.last_microphone_state as boolean | undefined) ?? false,
-        availabilityStatus: 0,
+        availabilityStatus: (row.availability_status as CampusAttendanceSession["availabilityStatus"] | undefined) ?? 0,
         ipHash: (row.ip_hash as string | undefined) ?? "",
         userAgentHash: (row.user_agent_hash as string | undefined) ?? "",
-        tags: [],
-        staffBadgeEnabled: false,
-        lastSeenAt: row.updated_at as Date,
+        tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
+        staffBadgeEnabled: (row.staff_badge_enabled as boolean | undefined) ?? false,
+        lastSeenAt:
+            (row.last_seen_at as Date | undefined) ??
+            (row.last_heartbeat_at as Date | undefined) ??
+            (row.updated_at as Date),
+        lastHeartbeatAt: row.last_heartbeat_at as Date | undefined,
+        identitySource: row.identity_source as string | undefined,
+        dimensionSource: row.dimension_source as string | undefined,
+        position:
+            row.position_x === null || row.position_y === null
+                ? undefined
+                : { x: row.position_x as number, y: row.position_y as number },
     };
 }
 
@@ -601,4 +1838,15 @@ function rowToTagDefinition(row: RowRecord): CampusTagDefinition {
         createdAt: row.created_at as Date | undefined,
         updatedAt: row.updated_at as Date | undefined,
     };
+}
+
+function hasDimensionFilter(
+    filter: Pick<CampusAttendanceFilter, "campusMapId" | "mapSlug" | "cursusId" | "cursusSessionId">
+): boolean {
+    return (
+        filter.campusMapId !== undefined ||
+        filter.mapSlug !== undefined ||
+        filter.cursusId !== undefined ||
+        filter.cursusSessionId !== undefined
+    );
 }

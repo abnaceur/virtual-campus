@@ -1,0 +1,243 @@
+.attendance-page {
+  display: grid;
+  gap: 22px;
+}
+
+.attendance-page > .filters {
+  margin-bottom: 0;
+  padding: 14px;
+  border: 1px solid #e6ebf3;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.attendance-page > .filters input {
+  min-width: 0;
+}
+
+.attendance-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  padding-top: 2px;
+}
+
+.attendance-toolbar h2 {
+  margin: 2px 0 0;
+  font-size: 22px;
+  line-height: 1.15;
+}
+
+.metric-kicker {
+  margin: 0;
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+.metric-context {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 7px 11px;
+  border: 1px solid #dce4ef;
+  border-radius: 999px;
+  background: #fff;
+  color: #4c5d75;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.attendance-metrics {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0;
+}
+
+.attendance-metrics.user-metrics {
+  grid-template-columns: 1.25fr 1fr 1fr;
+}
+
+.metric-card {
+  min-width: 0;
+  min-height: 132px;
+  padding: 18px;
+  border: 1px solid #dfe6f0;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #ffffff 0%, #f9fbfe 100%);
+  box-shadow: 0 10px 24px rgba(23, 37, 68, .07);
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  gap: 8px;
+  position: relative;
+  overflow: hidden;
+}
+
+.metric-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, var(--blue), var(--cyan));
+}
+
+.metric-card-live::before {
+  background: linear-gradient(90deg, var(--green), #43c789);
+}
+
+.metric-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: #e9f1ff;
+  box-shadow: inset 0 0 0 1px #d8e5fb;
+}
+
+.metric-card-live .metric-icon {
+  background: #e7f7ee;
+  box-shadow: inset 0 0 0 1px #cbeedc;
+}
+
+.metric-card small {
+  color: #5f6f86;
+  font-size: 12px;
+  font-weight: 750;
+  line-height: 1.25;
+}
+
+.metric-card strong {
+  align-self: end;
+  min-width: 0;
+  color: #101b35;
+  font-size: clamp(25px, 2.4vw, 34px);
+  line-height: 1;
+  font-weight: 820;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+.metric-card span:last-child {
+  color: #697386;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.metric-card-wide {
+  grid-column: span 2;
+}
+
+.attendance-user-page .section-heading {
+  margin-bottom: 0;
+}
+
+.attendance-user-page .actions-row {
+  padding: 12px;
+  border: 1px solid #e6ebf3;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.attendance-user-page .actions-row > strong {
+  min-width: 86px;
+  text-align: center;
+  color: #101b35;
+}
+
+.attendance-user-page .attendance-calendar {
+  margin-top: 0;
+}
+
+@media (max-width: 1280px) {
+  .attendance-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .attendance-metrics.user-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .metric-card-wide {
+    grid-column: span 1;
+  }
+}
+
+@media (max-width: 900px) {
+  .attendance-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .metric-context {
+    white-space: normal;
+  }
+
+  .attendance-metrics,
+  .attendance-metrics.user-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .attendance-page {
+    gap: 16px;
+  }
+
+  .attendance-page > .filters {
+    padding: 12px;
+  }
+
+  .attendance-page > .filters input,
+  .attendance-page > .filters select,
+  .attendance-page > .filters button,
+  .attendance-page > .filters .button {
+    width: 100%;
+    max-width: none;
+  }
+
+  .attendance-metrics,
+  .attendance-metrics.user-metrics {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .metric-card {
+    min-height: 104px;
+    padding: 15px;
+    grid-template-columns: 34px minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    column-gap: 12px;
+  }
+
+  .metric-icon {
+    grid-row: 1 / 4;
+  }
+
+  .metric-card strong {
+    font-size: 28px;
+  }
+
+  .attendance-user-page .actions-row .button {
+    flex: 1 1 140px;
+    text-align: center;
+  }
+}
+
+@media (max-width: 420px) {
+  .metric-card {
+    grid-template-columns: 1fr;
+  }
+
+  .metric-icon {
+    display: none;
+  }
+
+  .attendance-toolbar h2 {
+    font-size: 20px;
+  }
+}

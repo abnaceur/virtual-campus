@@ -3,6 +3,7 @@ import type { AnswerMessage, CompanionDetail, ErrorApiData, SubMessage, WokaDeta
 import {
     apiVersionHash,
     ClientToServerMessage,
+    isMapDetailsData,
     noUndefined,
     ServerToClientMessage as ServerToClientMessageTsProto,
     ServerToClientMessage,
@@ -55,6 +56,16 @@ type UpgradeFailedInvalidTexture = {
 };
 
 export type UpgradeFailedData = UpgradeFailedErrorData | UpgradeFailedInvalidData | UpgradeFailedInvalidTexture;
+
+type CampusAttendanceContext = {
+    campusMapId?: number;
+    mapSlug?: string;
+    mapName?: string;
+    cursusId?: number;
+    cursusName?: string;
+    cursusSessionId?: number;
+    cursusSessionName?: string;
+};
 
 export class IoSocketController {
     constructor(private readonly app: TemplatedApp) {
@@ -464,6 +475,12 @@ export class IoSocketController {
                             return;
                         }
 
+                        const attendanceContext = await this.resolveAttendanceContext(
+                            roomId,
+                            token && typeof token === "string" ? token : undefined,
+                            locale
+                        );
+
                         const socketData: SocketData = {
                             rejected: false,
                             disconnecting: false,
@@ -471,6 +488,8 @@ export class IoSocketController {
                             roomId,
                             userId: undefined,
                             userUuid: userData.userUuid,
+                            username: tokenData?.username ?? userData.username ?? userData.userUuid,
+                            email: userData.email ?? (userIdentifier.includes("@") ? userIdentifier : undefined),
                             isLogged,
                             ipAddress,
                             name,
@@ -514,6 +533,13 @@ export class IoSocketController {
                             world: userData.world,
                             currentChatRoomArea: [],
                             roomName,
+                            campusMapId: attendanceContext.campusMapId,
+                            mapSlug: attendanceContext.mapSlug,
+                            mapName: attendanceContext.mapName,
+                            cursusId: attendanceContext.cursusId,
+                            cursusName: attendanceContext.cursusName,
+                            cursusSessionId: attendanceContext.cursusSessionId,
+                            cursusSessionName: attendanceContext.cursusSessionName,
                             microphoneState,
                             cameraState,
                             attendeesState: false,
@@ -1403,4 +1429,40 @@ export class IoSocketController {
             true
         );
     }
+
+    private async resolveAttendanceContext(
+        roomId: string,
+        authToken: string | undefined,
+        locale: string | undefined
+    ): Promise<CampusAttendanceContext> {
+        try {
+            const mapDetails = await adminService.fetchMapDetails(roomId, authToken, locale);
+            const parsed = isMapDetailsData.safeParse(mapDetails);
+            if (!parsed.success) {
+                return {};
+            }
+            const metadata = (parsed.data.metadata ?? {}) as Record<string, unknown>;
+            return {
+                campusMapId: numberMetadata(metadata.campus_map_id),
+                mapSlug: stringMetadata(metadata.map_slug),
+                mapName: stringMetadata(metadata.map_name) ?? parsed.data.roomName ?? undefined,
+                cursusId: numberMetadata(metadata.cursus_id),
+                cursusName: stringMetadata(metadata.cursus_name),
+                cursusSessionId: numberMetadata(metadata.cursus_session_id),
+                cursusSessionName: stringMetadata(metadata.cursus_session_name) ?? parsed.data.roomName ?? undefined,
+            };
+        } catch (error) {
+            console.warn("1122 analytics: failed to resolve attendance map context", error);
+            return {};
+        }
+    }
+}
+
+function numberMetadata(value: unknown): number | undefined {
+    const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+    return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function stringMetadata(value: unknown): string | undefined {
+    return typeof value === "string" && value.length > 0 ? value : undefined;
 }

@@ -467,6 +467,7 @@ export class SocketManager implements ZoneEventListener {
             const pusherRoom = await this.getOrCreateRoom(socketData.roomId);
             pusherRoom.join(client);
             attendanceSessionService.markJoined(socketData.analyticsSessionId);
+            attendanceSessionService.startHeartbeat(socketData);
             interactionCaptureService.captureInteractionFromSocket(client, "user_joined");
         } catch (e) {
             Sentry.captureException(e);
@@ -621,6 +622,7 @@ export class SocketManager implements ZoneEventListener {
         }
 
         socketData.disconnecting = true;
+        attendanceSessionService.stopHeartbeat(socketData);
         attendanceSessionService.closeSession(socketData.analyticsSessionId, "socket_closed");
         interactionCaptureService.captureInteractionFromSocket(client, "user_left");
 
