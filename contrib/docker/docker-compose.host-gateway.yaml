@@ -2,3 +2,12 @@ services:
   admin-space:
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    environment:
+      VC_ADMIN_API_TOKEN: ${VC_ADMIN_API_TOKEN:-dev-1122-admin-api-token}
+
+  play:
+    environment:
+      ADMIN_API_URL: ${ADMIN_API_URL:-http://admin-space:3003}
+      ADMIN_API_TOKEN: ${VC_ADMIN_API_TOKEN:-dev-1122-admin-api-token}
+    depends_on:
+      - admin-space
