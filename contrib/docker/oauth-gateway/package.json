@@ -4,10 +4,10 @@
   "description": "1122 Virtual Campus client OAuth guard",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "NODE_ENV=development node server.js",
-    "prod": "NODE_ENV=production node server.js",
-    "test": "node --test test/*.test.js",
+    "start": "node -r ./claim-normalizer.js server.js",
+    "dev": "NODE_ENV=development node -r ./claim-normalizer.js server.js",
+    "prod": "NODE_ENV=production node -r ./claim-normalizer.js server.js",
+    "test": "node -r ./claim-normalizer.js --test test/*.test.js",
     "health": "node -e \"require('http').get('http://localhost:3002/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})\""
   },
   "dependencies": {
