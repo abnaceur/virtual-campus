@@ -1,4 +1,5 @@
 const axios = require("axios");
+const express = require("express");
 
 function firstDefined(...values) {
   return values.find((value) => value !== undefined && value !== null && String(value).trim() !== "") ?? null;
@@ -28,6 +29,23 @@ function normalizeCursusClaims(payload) {
   return normalized;
 }
 
+function isCampusRoomPath(pathname) {
+  return pathname.startsWith("/_/") || pathname.startsWith("/~/") || pathname.startsWith("/@/");
+}
+
+function normalizePostLoginRedirect(value) {
+  const candidate = String(value || "/");
+
+  try {
+    const parsed = new URL(candidate, "http://oauth-guard.local");
+    if (!isCampusRoomPath(parsed.pathname)) return candidate;
+
+    return parsed.origin === "http://oauth-guard.local" ? "/" : `${parsed.origin}/`;
+  } catch {
+    return "/";
+  }
+}
+
 const originalGet = axios.get.bind(axios);
 axios.get = async function normalizedAxiosGet(url, config) {
   const response = await originalGet(url, config);
@@ -46,4 +64,15 @@ axios.get = async function normalizedAxiosGet(url, config) {
   return response;
 };
 
-module.exports = { normalizeCursusClaims };
+const originalRedirect = express.response.redirect;
+express.response.redirect = function normalizedOAuthRedirect(statusOrUrl, maybeUrl) {
+  const hasStatus = typeof statusOrUrl === "number";
+  const target = hasStatus ? maybeUrl : statusOrUrl;
+  const normalizedTarget = this.req?.path === "/oauth/callback" ? normalizePostLoginRedirect(target) : target;
+
+  return hasStatus
+    ? originalRedirect.call(this, statusOrUrl, normalizedTarget)
+    : originalRedirect.call(this, normalizedTarget);
+};
+
+module.exports = { isCampusRoomPath, normalizeCursusClaims, normalizePostLoginRedirect };
