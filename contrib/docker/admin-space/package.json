@@ -4,9 +4,9 @@
   "private": true,
   "engines": { "node": ">=22" },
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js",
-    "test": "node --test"
+    "start": "node -r ./map-response-normalizer.js server.js",
+    "dev": "node --watch -r ./map-response-normalizer.js server.js",
+    "test": "node -r ./map-response-normalizer.js --test"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
