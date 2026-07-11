@@ -430,24 +430,40 @@ async function fetchGatewayCursusSessions() {
 function syncGatewayCursusSessions(sessions) {
   const now = new Date().toISOString();
   const incoming = new Set(sessions.map((item) => item.cursus_session_id));
-  const existingRows = db.prepare("SELECT gateway_cursus_session_id, status FROM gateway_cursus_session_cache").all();
+  const existingRows = db.prepare("SELECT * FROM gateway_cursus_session_cache").all();
   const existing = new Map(existingRows.map((row) => [Number(row.gateway_cursus_session_id), row]));
   const activePlannedMissing = existingRows.filter((row) => ["active", "planned"].includes(row.status) && !incoming.has(Number(row.gateway_cursus_session_id)));
   let created = 0;
   let updated = 0;
+  let unchanged = 0;
+  let assignmentsRemoved = 0;
   const upsert = db.prepare(`INSERT INTO gateway_cursus_session_cache (gateway_cursus_id,gateway_cursus_session_id,cursus_name,cursus_session_name,cursus_session_slug,status,start_at,end_at,synced_at)
     VALUES (?,?,?,?,?,?,?,?,?)
     ON CONFLICT(gateway_cursus_session_id) DO UPDATE SET gateway_cursus_id=excluded.gateway_cursus_id,cursus_name=excluded.cursus_name,cursus_session_name=excluded.cursus_session_name,cursus_session_slug=excluded.cursus_session_slug,status=excluded.status,start_at=excluded.start_at,end_at=excluded.end_at,synced_at=excluded.synced_at`);
   const archive = db.prepare("UPDATE gateway_cursus_session_cache SET status='archived', synced_at=? WHERE gateway_cursus_session_id=? AND status IN ('active','planned')");
+  const archiveAssignments = db.prepare("UPDATE campus_map_cursus_sessions SET status='archived', deleted_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE gateway_cursus_session_id=? AND status='active' AND deleted_at IS NULL");
   db.transaction(() => {
     for (const item of sessions) {
-      if (existing.has(item.cursus_session_id)) updated += 1;
-      else created += 1;
+      const current = existing.get(item.cursus_session_id);
+      if (!current) created += 1;
+      else if (
+        Number(current.gateway_cursus_id) === item.cursus_id &&
+        current.cursus_name === item.cursus_name &&
+        current.cursus_session_name === item.cursus_session_name &&
+        (current.cursus_session_slug || null) === item.cursus_session_slug &&
+        current.status === item.status &&
+        (current.start_at || null) === item.start_at &&
+        (current.end_at || null) === item.end_at
+      ) unchanged += 1;
+      else updated += 1;
       upsert.run(item.cursus_id, item.cursus_session_id, item.cursus_name, item.cursus_session_name, item.cursus_session_slug, item.status, item.start_at, item.end_at, now);
     }
-    for (const row of activePlannedMissing) archive.run(now, row.gateway_cursus_session_id);
+    for (const row of activePlannedMissing) {
+      archive.run(now, row.gateway_cursus_session_id);
+      assignmentsRemoved += archiveAssignments.run(row.gateway_cursus_session_id).changes;
+    }
   })();
-  return { total: sessions.length, created, updated, archived: activePlannedMissing.length, syncedAt: now };
+  return { remoteCount: sessions.length, total: sessions.length, created, updated, unchanged, archived: activePlannedMissing.length, deleted: 0, assignmentsRemoved, completedAt: now, syncedAt: now };
 }
 function gatewaySyncIntervalMs() {
   const configured = Number(process.env.GATEWAY_SYNC_INTERVAL_MS || getSettingValue("GATEWAY_SYNC_INTERVAL_MS", "900000"));
@@ -465,7 +481,7 @@ async function runGatewayCursusSessionSync({ adminUserId = null, source = "sched
   try {
     const data = await fetchGatewayCursusSessions();
     const summary = syncGatewayCursusSessions(data.sessions);
-    const message = `Synced ${summary.total} cursus sessions: ${summary.created} created, ${summary.updated} updated, ${summary.archived} archived.`;
+    const message = `Synced ${summary.remoteCount} cursus sessions: ${summary.created} created, ${summary.updated} updated, ${summary.unchanged} unchanged, ${summary.archived} archived, ${summary.assignmentsRemoved} assignments removed.`;
     upsertSettingValue("GATEWAY_LAST_SYNC_STATUS", "success", "string", "integrations");
     upsertSettingValue("GATEWAY_LAST_SYNC_MESSAGE", message, "string", "integrations");
     upsertSettingValue("GATEWAY_LAST_SYNCED_AT", summary.syncedAt, "string", "integrations");
@@ -525,14 +541,97 @@ function findDefaultMap() {
   return db.prepare("SELECT * FROM maps WHERE is_default=1 AND status='active' AND deleted_at IS NULL ORDER BY priority ASC, id ASC LIMIT 1").get()
     || db.prepare("SELECT * FROM maps WHERE status='active' AND deleted_at IS NULL ORDER BY priority ASC, id ASC LIMIT 1").get();
 }
-function resolveMapForSession(sessionId) {
-  if (!sessionId) return { map: findDefaultMap(), assignment: null };
-  const row = db.prepare(`SELECT m.*, a.id assignment_id, a.gateway_cursus_id, a.gateway_cursus_session_id, a.gateway_cursus_name, a.gateway_cursus_session_name
+function safeMap(map) {
+  return {
+    id: String(map.id),
+    name: map.name,
+    description: map.description || "",
+    slug: map.slug || "",
+    isDefault: Boolean(map.is_default),
+    previewImageUrl: map.preview_image_url || ""
+  };
+}
+function isUsableMap(map) {
+  if (!map || map.status !== "active" || map.deleted_at) return false;
+  try { validatePlayPath(map.play_path || map.url); } catch { return false; }
+  return true;
+}
+function assignedMapsForSession(sessionId) {
+  if (!sessionId) return [];
+  return db.prepare(`SELECT m.*, a.id assignment_id, a.gateway_cursus_id, a.gateway_cursus_session_id, a.gateway_cursus_name, a.gateway_cursus_session_name
     FROM campus_map_cursus_sessions a JOIN maps m ON m.id = a.campus_map_id
     WHERE a.gateway_cursus_session_id=? AND a.status='active' AND a.deleted_at IS NULL AND m.status='active' AND m.deleted_at IS NULL
-    ORDER BY a.priority ASC, m.priority ASC LIMIT 1`).get(Number(sessionId));
-  if (row) return { map: row, assignment: row };
-  return { map: findDefaultMap(), assignment: null };
+    ORDER BY a.priority ASC, m.priority ASC, m.name ASC, m.id ASC`).all(String(sessionId).trim()).filter(isUsableMap);
+}
+function resolveAuthenticatedMaps({ cursusSessionId, userId = "" } = {}) {
+  const normalizedSessionId = String(cursusSessionId || "").trim();
+  let reason = "";
+  let session = null;
+  let maps = [];
+  if (!normalizedSessionId) {
+    reason = "missing_cursus_session";
+  } else {
+    session = db.prepare("SELECT * FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=? AND status IN ('active','planned')").get(normalizedSessionId);
+    if (!session) reason = "unknown_cursus_session";
+    else {
+      maps = assignedMapsForSession(normalizedSessionId);
+      if (maps.length === 0) reason = "no_map_assignment";
+    }
+  }
+
+  if (maps.length === 1) {
+    console.info("campus_map_resolution", { userId, cursusSessionId: normalizedSessionId, mode: "single", eligibleMaps: 1, resolvedMapId: maps[0].id });
+    return { mode: "single", fallbackUsed: false, map: safeMap(maps[0]), internalMap: maps[0], assignment: maps[0] };
+  }
+  if (maps.length > 1) {
+    console.info("campus_map_resolution", { userId, cursusSessionId: normalizedSessionId, mode: "selection", eligibleMaps: maps.length });
+    return { mode: "selection", fallbackUsed: false, maps: maps.map(safeMap), internalMaps: maps };
+  }
+
+  const fallback = findDefaultMap();
+  if (!fallback || !isUsableMap(fallback)) {
+    console.error("campus_map_resolution_failed", { userId, cursusSessionId: normalizedSessionId, reason: reason || "no_map_assignment" });
+    return { mode: "error", fallbackUsed: true, reason: "default_map_missing" };
+  }
+  console.info("campus_map_resolution", { userId, cursusSessionId: normalizedSessionId, mode: "default", fallbackReason: reason, resolvedMapId: fallback.id });
+  return { mode: "default", fallbackUsed: true, reason, map: safeMap(fallback), internalMap: fallback, assignment: null };
+}
+function resolveMapForSession(sessionId) {
+  const resolution = resolveAuthenticatedMaps({ cursusSessionId: sessionId });
+  if (resolution.mode === "single" || resolution.mode === "default") return { map: resolution.internalMap, assignment: resolution.assignment };
+  return { map: null, assignment: null, resolution };
+}
+function validateSelectedMap({ cursusSessionId, mapId, userId = "" }) {
+  const maps = assignedMapsForSession(cursusSessionId);
+  const selected = maps.find((map) => String(map.id) === String(mapId));
+  if (!selected) {
+    console.warn("campus_map_selection_rejected", { userId, cursusSessionId: String(cursusSessionId || ""), mapId: String(mapId || "") });
+    const error = new Error("MAP_SELECTION_NO_LONGER_AVAILABLE");
+    error.status = 409;
+    throw error;
+  }
+  return selected;
+}
+function deleteMap(mapId, { adminUserId = null } = {}) {
+  const map = db.prepare("SELECT * FROM maps WHERE id=? AND deleted_at IS NULL").get(mapId);
+  if (!map) return { error: "MAP_NOT_FOUND" };
+  const activeDefault = findDefaultMap();
+  const isEffectiveDefault = activeDefault && Number(activeDefault.id) === Number(map.id);
+  const replacementDefault = db.prepare("SELECT * FROM maps WHERE id<>? AND status='active' AND deleted_at IS NULL ORDER BY is_default DESC, priority ASC, id ASC LIMIT 1").get(map.id);
+  if (isEffectiveDefault && !replacementDefault) return { error: "DEFAULT_MAP_REQUIRED" };
+  const assignmentCount = db.prepare("SELECT COUNT(*) count FROM campus_map_cursus_sessions WHERE campus_map_id=? AND status='active' AND deleted_at IS NULL").get(map.id).count;
+  const transaction = db.transaction(() => {
+    db.prepare("UPDATE campus_map_cursus_sessions SET status='archived', deleted_at=CURRENT_TIMESTAMP, updated_by_user_id=?, updated_at=CURRENT_TIMESTAMP WHERE campus_map_id=? AND status='active' AND deleted_at IS NULL").run(adminUserId, map.id);
+    db.prepare("UPDATE maps SET status='archived', is_default=0, deleted_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?").run(map.id);
+    if (isEffectiveDefault && replacementDefault) {
+      db.prepare("UPDATE maps SET is_default=0").run();
+      db.prepare("UPDATE maps SET is_default=1, updated_at=CURRENT_TIMESTAMP WHERE id=?").run(replacementDefault.id);
+      db.prepare("INSERT INTO settings (key, value, type, category) VALUES ('START_ROOM_URL', ?, 'string', 'maps') ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP").run(replacementDefault.play_path);
+    }
+  });
+  transaction();
+  audit(adminUserId, "DELETE", "map", map.id, { mapName: map.name, isDefault: Boolean(map.is_default), assignmentsRemoved: assignmentCount });
+  return { deleted: true, mapId: String(map.id), assignmentsRemoved: assignmentCount, wasDefault: Boolean(map.is_default) };
 }
 function requireAdminApiToken(req, res, next) {
   const expected = process.env.VC_ADMIN_API_TOKEN || process.env.ADMIN_API_TOKEN;
@@ -1251,8 +1350,9 @@ app.post("/admin-users/:id", requireRoles("CAMPUS_ADMIN"), verifyCsrf, (req, res
 });
 
 app.get("/maps", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), (req, res) => {
-  const maps = db.prepare("SELECT * FROM maps ORDER BY is_default DESC, name").all();
-  res.send(page(req, "Map management", `<section class="grid admin-grid"><article class="card"><h2>Campus maps</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Play path</th><th>Default</th><th>Status</th><th></th></tr></thead><tbody>${maps.map((map) => `<tr><td><strong>${h(map.name)}</strong><small>${h(map.description || "")}</small></td><td><code>${h(map.play_path || map.url)}</code></td><td>${map.is_default ? "Yes" : "—"}</td><td>${badge(map.status)}</td><td><a href="/maps/${map.id}">Edit</a></td></tr>`).join("") || `<tr><td colspan="5" class="empty">No maps configured.</td></tr>`}</tbody></table></div></article><article class="card"><h2>Add map</h2><form method="post" action="/maps" class="stack">${csrf(req)}<label>Name<input name="name" required></label><label>Slug<input name="slug" placeholder="sahara-main"></label><label>Play path<input name="play_path" placeholder="/~/sahara-july-2026/main.wam" required></label><label>Map type<select name="map_type"><option value="remote_map_url">remote_map_url</option><option value="tmj">tmj</option><option value="wam">wam</option><option value="room_redirect">room_redirect</option></select></label><label>Map URL<input name="map_url" placeholder="https://maps.1122.ae/sahara/main.tmj"></label><label>WAM URL<input name="wam_url" placeholder="https://maps.1122.ae/sahara/main.wam"></label><label>Description<textarea name="description"></textarea></label><label class="check"><input type="checkbox" name="authentication_mandatory" checked> Authentication mandatory</label><label class="check"><input type="checkbox" name="is_default"> Default start room</label><button class="primary">Add map</button></form></article></section>`));
+  const maps = db.prepare("SELECT * FROM maps WHERE deleted_at IS NULL ORDER BY is_default DESC, name").all();
+  const assignmentCounts = new Map(db.prepare("SELECT campus_map_id, COUNT(*) count FROM campus_map_cursus_sessions WHERE status='active' AND deleted_at IS NULL GROUP BY campus_map_id").all().map((row) => [Number(row.campus_map_id), row.count]));
+  res.send(page(req, "Map management", `<section class="grid admin-grid"><article class="card"><h2>Campus maps</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Play path</th><th>Default</th><th>Assignments</th><th>Status</th><th></th></tr></thead><tbody>${maps.map((map) => `<tr><td><strong>${h(map.name)}</strong><small>${h(map.description || "")}</small></td><td><code>${h(map.play_path || map.url)}</code></td><td>${map.is_default ? "Yes" : "—"}</td><td>${fmtNumber(assignmentCounts.get(Number(map.id)) || 0)}</td><td>${badge(map.status)}</td><td><a href="/maps/${map.id}">Edit</a></td></tr>`).join("") || `<tr><td colspan="6" class="empty">No maps configured.</td></tr>`}</tbody></table></div></article><article class="card"><h2>Add map</h2><form method="post" action="/maps" class="stack">${csrf(req)}<label>Name<input name="name" required></label><label>Slug<input name="slug" placeholder="sahara-main"></label><label>Play path<input name="play_path" placeholder="/~/sahara-july-2026/main.wam" required></label><label>Map type<select name="map_type"><option value="remote_map_url">remote_map_url</option><option value="tmj">tmj</option><option value="wam">wam</option><option value="room_redirect">room_redirect</option></select></label><label>Map URL<input name="map_url" placeholder="https://maps.1122.ae/sahara/main.tmj"></label><label>WAM URL<input name="wam_url" placeholder="https://maps.1122.ae/sahara/main.wam"></label><label>Description<textarea name="description"></textarea></label><label class="check"><input type="checkbox" name="authentication_mandatory" checked> Authentication mandatory</label><label class="check"><input type="checkbox" name="is_default"> Default start room</label><button class="primary">Add map</button></form></article></section>`));
 });
 app.post("/maps", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), verifyCsrf, (req, res) => {
   try {
@@ -1273,10 +1373,11 @@ app.post("/maps", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), verifyCsrf, (req,
   res.redirect("/maps");
 });
 app.get("/maps/:id", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), (req, res) => {
-  const map = db.prepare("SELECT * FROM maps WHERE id = ?").get(req.params.id); if (!map) return res.status(404).send("Map not found");
+  const map = db.prepare("SELECT * FROM maps WHERE id = ? AND deleted_at IS NULL").get(req.params.id); if (!map) return res.status(404).send("Map not found");
   const assignments = db.prepare("SELECT * FROM campus_map_cursus_sessions WHERE campus_map_id=? AND deleted_at IS NULL ORDER BY status, gateway_cursus_session_name").all(map.id);
   const sessions = db.prepare("SELECT * FROM gateway_cursus_session_cache WHERE status IN ('active','planned') ORDER BY cursus_name, cursus_session_name").all();
-  res.send(page(req, "Edit map", `<section class="grid two"><article class="card"><form method="post" action="/maps/${map.id}" class="stack">${csrf(req)}<label>Name<input name="name" value="${h(map.name)}" required></label><label>Slug<input name="slug" value="${h(map.slug || "")}" required></label><label>Play path<input name="play_path" value="${h(map.play_path || map.url)}" required></label><label>Map type<select name="map_type">${["remote_map_url","tmj","wam","room_redirect"].map((type) => `<option value="${type}"${selected(map.map_type, type)}>${type}</option>`).join("")}</select></label><label>Map URL<input name="map_url" value="${h(map.map_url || map.url || "")}"></label><label>WAM URL<input name="wam_url" value="${h(map.wam_url || "")}"></label><label>Description<textarea name="description">${h(map.description || "")}</textarea></label><label>Status<select name="status">${["draft","active","archived","inactive"].map((status) => `<option${selected(map.status, status)}>${status}</option>`).join("")}</select></label><label class="check"><input type="checkbox" name="authentication_mandatory"${checked(map.authentication_mandatory)}> Authentication mandatory</label><label class="check"><input type="checkbox" name="is_default"${checked(map.is_default)}> Default start room</label><button class="primary">Save map</button></form></article><article class="card"><h2>Assigned cursus sessions</h2><div class="table-wrap"><table><thead><tr><th>Session</th><th>Status</th><th></th></tr></thead><tbody>${assignments.map((item) => `<tr><td><strong>${h(item.gateway_cursus_session_name)}</strong><small>${h(item.gateway_cursus_name)}</small></td><td>${badge(item.status)}</td><td><form method="post" action="/maps/${map.id}/cursus-sessions/${item.id}/delete">${csrf(req)}<button class="link-button">Remove</button></form></td></tr>`).join("") || `<tr><td colspan="3" class="empty">No sessions assigned.</td></tr>`}</tbody></table></div><form method="post" action="/maps/${map.id}/cursus-sessions" class="stack">${csrf(req)}<label>Add session<select name="gateway_cursus_session_id" required><option value="">Select synced session</option>${sessions.map((session) => `<option value="${session.gateway_cursus_session_id}">${h(session.cursus_name)} · ${h(session.cursus_session_name)}</option>`).join("")}</select></label><button class="primary">Assign session</button></form><p class="muted">Use 1122 Gateway → Sync cursus sessions before assigning sessions.</p></article></section>`));
+  const assignmentCount = assignments.filter((item) => item.status === "active").length;
+  res.send(page(req, "Edit map", `<section class="grid two"><article class="card"><form method="post" action="/maps/${map.id}" class="stack">${csrf(req)}<label>Name<input name="name" value="${h(map.name)}" required></label><label>Slug<input name="slug" value="${h(map.slug || "")}" required></label><label>Play path<input name="play_path" value="${h(map.play_path || map.url)}" required></label><label>Map type<select name="map_type">${["remote_map_url","tmj","wam","room_redirect"].map((type) => `<option value="${type}"${selected(map.map_type, type)}>${type}</option>`).join("")}</select></label><label>Map URL<input name="map_url" value="${h(map.map_url || map.url || "")}"></label><label>WAM URL<input name="wam_url" value="${h(map.wam_url || "")}"></label><label>Description<textarea name="description">${h(map.description || "")}</textarea></label><label>Status<select name="status">${["draft","active","archived","inactive"].map((status) => `<option${selected(map.status, status)}>${status}</option>`).join("")}</select></label><label class="check"><input type="checkbox" name="authentication_mandatory"${checked(map.authentication_mandatory)}> Authentication mandatory</label><label class="check"><input type="checkbox" name="is_default"${checked(map.is_default)}> Default start room</label><button class="primary">Save map</button></form><form method="post" action="/maps/${map.id}/delete" class="stack" onsubmit="return confirm('Delete ${h(map.name)}? This removes ${assignmentCount} cursus-session assignment(s). Connected users are not disconnected.');">${csrf(req)}<button class="danger">Delete map</button><p class="muted">Deletes future routing only. Historical attendance and analytics remain intact.</p></form></article><article class="card"><h2>Assigned cursus sessions</h2><div class="table-wrap"><table><thead><tr><th>Session</th><th>Status</th><th></th></tr></thead><tbody>${assignments.map((item) => `<tr><td><strong>${h(item.gateway_cursus_session_name)}</strong><small>${h(item.gateway_cursus_name)}</small></td><td>${badge(item.status)}</td><td><form method="post" action="/maps/${map.id}/cursus-sessions/${item.id}/delete">${csrf(req)}<button class="link-button">Remove</button></form></td></tr>`).join("") || `<tr><td colspan="3" class="empty">No sessions assigned. Students in this session use the default map.</td></tr>`}</tbody></table></div><form method="post" action="/maps/${map.id}/cursus-sessions" class="stack">${csrf(req)}<label>Add session<select name="gateway_cursus_session_id" required><option value="">Select synced session</option>${sessions.map((session) => `<option value="${session.gateway_cursus_session_id}">${h(session.cursus_name)} · ${h(session.cursus_session_name)}</option>`).join("")}</select></label><button class="primary">Assign session</button></form><p class="muted">A cursus session can be assigned to several active maps. Students will choose when more than one map is available.</p></article></section>`));
 });
 app.post("/maps/:id", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), verifyCsrf, (req, res) => {
   try {
@@ -1300,14 +1401,23 @@ app.post("/maps/:id/cursus-sessions", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"
     const session = db.prepare("SELECT * FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=?").get(req.body.gateway_cursus_session_id);
     if (!session) throw new Error("Sync this cursus session from Gateway before assigning it.");
     if (!["active", "planned"].includes(session.status)) throw new Error("Only active or planned cursus sessions can be assigned to maps.");
-    const existing = db.prepare("SELECT id FROM campus_map_cursus_sessions WHERE gateway_cursus_session_id=? AND status='active' AND deleted_at IS NULL").get(session.gateway_cursus_session_id);
-    if (existing) throw new Error("That cursus session already has an active map assignment.");
+    const existing = db.prepare("SELECT id FROM campus_map_cursus_sessions WHERE gateway_cursus_session_id=? AND campus_map_id=? AND status='active' AND deleted_at IS NULL").get(session.gateway_cursus_session_id, map.id);
+    if (existing) throw new Error("That cursus session is already assigned to this map.");
     db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id,gateway_cursus_id,gateway_cursus_session_id,gateway_cursus_name,gateway_cursus_session_name,status,created_by_user_id,updated_by_user_id)
       VALUES (?,?,?,?,?,'active',?,?)`).run(map.id, session.gateway_cursus_id, session.gateway_cursus_session_id, session.cursus_name, session.cursus_session_name, req.admin.id, req.admin.id);
     audit(req.admin.id, "ASSIGN", "map_cursus_session", `${map.id}:${session.gateway_cursus_session_id}`);
     flash(req, "success", "Cursus session assigned.");
-  } catch (error) { flash(req, "error", error.code === "SQLITE_CONSTRAINT_UNIQUE" ? "That cursus session already has an active map." : error.message); }
+  } catch (error) { flash(req, "error", error.code === "SQLITE_CONSTRAINT_UNIQUE" ? "That cursus session is already assigned to this map." : error.message); }
   res.redirect(`/maps/${req.params.id}`);
+});
+app.post("/maps/:id/delete", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), verifyCsrf, (req, res) => {
+  const result = deleteMap(req.params.id, { adminUserId: req.admin.id });
+  if (result.error) {
+    flash(req, "error", result.error === "DEFAULT_MAP_REQUIRED" ? "Cannot delete the only valid default map." : "Map not found.");
+    return res.redirect(result.error === "MAP_NOT_FOUND" ? "/maps" : `/maps/${req.params.id}`);
+  }
+  flash(req, "success", `Map deleted. Removed ${result.assignmentsRemoved} assignment(s).`);
+  res.redirect("/maps");
 });
 app.post("/maps/:id/cursus-sessions/:assignmentId/delete", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), verifyCsrf, (req, res) => {
   db.prepare("UPDATE campus_map_cursus_sessions SET status='archived', deleted_at=CURRENT_TIMESTAMP, updated_by_user_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND campus_map_id=?").run(req.admin.id, req.params.assignmentId, req.params.id);
@@ -1374,6 +1484,7 @@ app.post("/gateway/sync", requireRoles("CAMPUS_ADMIN", "CONFIG_MANAGER", "MAP_MA
 
 app.get("/api/map", requireAdminApiToken, async (req, res) => {
   let sessionId = req.query.primary_cursus_session_id || req.get("x-user-cursus-session-id") || "";
+  const userId = req.query.userId || req.get("x-user-id") || "";
   if (!sessionId && req.query.accessToken) {
     try {
       const config = gatewayConfig();
@@ -1386,13 +1497,44 @@ app.get("/api/map", requireAdminApiToken, async (req, res) => {
       }
     } catch {}
   }
-  const expected = resolveMapForSession(sessionId);
-  if (!expected.map) return res.json({ redirectUrl: getSettingValue("START_ROOM_URL", "/_/global/maps.1122.ae/starter/map.json") });
+  const resolution = resolveAuthenticatedMaps({ cursusSessionId: sessionId, userId });
+  if (resolution.mode === "error") return res.status(503).json({ error: "CAMPUS_MAP_UNAVAILABLE" });
   const requestedPath = (() => { try { return new URL(String(req.query.playUri || ""), "https://play.1122.localhost").pathname; } catch { return ""; } })();
+  if (resolution.mode === "selection") {
+    const selected = resolution.internalMaps.find((map) => requestedPath && requestedPath === map.play_path);
+    if (selected) return res.json({ ...mapPayload(selected, selected), mode: "single", fallbackUsed: false });
+    return res.json({ mode: "selection", fallbackUsed: false, maps: resolution.maps });
+  }
+  const expected = { map: resolution.internalMap, assignment: resolution.assignment };
   if (requestedPath === "/" || (requestedPath && requestedPath !== expected.map.play_path)) {
     return res.json({ redirectUrl: publicPlayUrl(expected.map.play_path) });
   }
-  return res.json(mapPayload(expected.map, expected.assignment));
+  return res.json({ ...mapPayload(expected.map, expected.assignment), mode: resolution.mode, fallbackUsed: resolution.fallbackUsed, reason: resolution.reason });
+});
+
+app.get("/api/campus/maps/me", requireAdminApiToken, (req, res) => {
+  const resolution = resolveAuthenticatedMaps({
+    cursusSessionId: req.query.primary_cursus_session_id || req.get("x-user-cursus-session-id") || "",
+    userId: req.query.userId || req.get("x-user-id") || ""
+  });
+  if (resolution.mode === "error") return res.status(503).json({ error: "CAMPUS_MAP_UNAVAILABLE" });
+  if (resolution.mode === "selection") return res.json({ mode: "selection", fallbackUsed: false, maps: resolution.maps });
+  return res.json({ mode: resolution.mode, fallbackUsed: resolution.fallbackUsed, reason: resolution.reason, map: resolution.map });
+});
+
+app.post("/api/campus/map-selection", requireAdminApiToken, (req, res) => {
+  try {
+    if (typeof req.body?.mapId !== "string" && typeof req.body?.mapId !== "number") return res.status(400).json({ error: "MAP_ID_REQUIRED" });
+    if (/^https?:\/\//i.test(String(req.body.mapId))) return res.status(400).json({ error: "MAP_ID_REQUIRED" });
+    const selected = validateSelectedMap({
+      cursusSessionId: req.body.primary_cursus_session_id || req.get("x-user-cursus-session-id") || "",
+      mapId: req.body.mapId,
+      userId: req.body.userId || req.get("x-user-id") || ""
+    });
+    res.json({ redirectUrl: publicPlayUrl(selected.play_path), map: safeMap(selected) });
+  } catch (error) {
+    res.status(error.status || 403).json({ error: error.message || "MAP_SELECTION_FORBIDDEN" });
+  }
 });
 
 app.get("/api/admin/maps", requireAdminApiToken, (req, res) => res.json({ maps: db.prepare("SELECT * FROM maps WHERE deleted_at IS NULL ORDER BY is_default DESC, priority ASC, name").all() }));
@@ -1418,8 +1560,10 @@ app.patch("/api/admin/maps/:id", requireAdminApiToken, (req, res) => {
   res.json(db.prepare("SELECT * FROM maps WHERE id=?").get(req.params.id));
 });
 app.delete("/api/admin/maps/:id", requireAdminApiToken, (req, res) => {
-  db.prepare("UPDATE maps SET status='archived', deleted_at=CURRENT_TIMESTAMP WHERE id=?").run(req.params.id);
-  res.sendStatus(204);
+  const result = deleteMap(req.params.id, { adminUserId: null });
+  if (result.error === "MAP_NOT_FOUND") return res.status(404).json({ error: result.error });
+  if (result.error) return res.status(409).json({ error: result.error });
+  res.json(result);
 });
 app.get("/api/admin/maps/:id/cursus-sessions", requireAdminApiToken, (req, res) => res.json({ assignments: db.prepare("SELECT * FROM campus_map_cursus_sessions WHERE campus_map_id=? AND deleted_at IS NULL").all(req.params.id) }));
 app.post("/api/admin/maps/:id/cursus-sessions", requireAdminApiToken, (req, res) => {
@@ -1430,7 +1574,7 @@ app.post("/api/admin/maps/:id/cursus-sessions", requireAdminApiToken, (req, res)
     const session = db.prepare("SELECT * FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=?").get(body.gateway_cursus_session_id);
     if (!session) throw new Error("SESSION_NOT_SYNCED");
     if (!["active", "planned"].includes(session.status)) throw new Error("SESSION_NOT_SELECTABLE");
-    const existing = db.prepare("SELECT id FROM campus_map_cursus_sessions WHERE gateway_cursus_session_id=? AND status='active' AND deleted_at IS NULL").get(session.gateway_cursus_session_id);
+    const existing = db.prepare("SELECT id FROM campus_map_cursus_sessions WHERE gateway_cursus_session_id=? AND campus_map_id=? AND status='active' AND deleted_at IS NULL").get(session.gateway_cursus_session_id, req.params.id);
     if (existing) throw new Error("SESSION_ALREADY_ASSIGNED");
     const result = db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id,gateway_cursus_id,gateway_cursus_session_id,gateway_cursus_name,gateway_cursus_session_name,status,priority)
       VALUES (?,?,?,?,?,'active',?)`).run(req.params.id, session.gateway_cursus_id, session.gateway_cursus_session_id, session.cursus_name, session.cursus_session_name, body.priority || 100);
@@ -1530,7 +1674,9 @@ module.exports = Object.assign(app, {
   clearGatewayTokenCache,
   fetchGatewayCursusSessions,
   getGatewayServiceToken,
+  resolveAuthenticatedMaps,
   syncGatewayCursusSessions,
+  deleteMap,
   validateGatewayCursusSessionsResponse,
   _gatewayTokenCache: () => gatewayTokenCache
 });

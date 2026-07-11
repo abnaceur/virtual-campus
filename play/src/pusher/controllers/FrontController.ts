@@ -26,6 +26,16 @@ import { BaseHttpController } from "./BaseHttpController";
 
 const debug = Debug("pusher:requests");
 
+function html(value: unknown): string {
+    const text =
+        typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : "";
+
+    return text.replace(
+        /[&<>"']/g,
+        (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character] ?? character)
+    );
+}
+
 export class FrontController extends BaseHttpController {
     private indexFile: string;
     private redirectToAdminFile: string;
@@ -113,9 +123,27 @@ export class FrontController extends BaseHttpController {
                     },
                     validateStatus: () => true,
                 });
-                const data = response.data as { redirectUrl?: string };
+                const data = response.data as {
+                    redirectUrl?: string;
+                    mode?: string;
+                    maps?: Array<{ id: string; name: string; description?: string; previewImageUrl?: string }>;
+                    error?: string;
+                };
                 if (response.status >= 200 && response.status < 300 && data?.redirectUrl) {
                     res.status(303).redirect(data.redirectUrl);
+                    return;
+                }
+                if (
+                    response.status >= 200 &&
+                    response.status < 300 &&
+                    data?.mode === "selection" &&
+                    data.maps?.length
+                ) {
+                    this.displayMapSelector(req, res, data.maps);
+                    return;
+                }
+                if (response.status === 503 || data?.error === "CAMPUS_MAP_UNAVAILABLE") {
+                    this.displayMapUnavailable(res);
                     return;
                 }
             } catch (error) {
@@ -131,6 +159,57 @@ export class FrontController extends BaseHttpController {
     }
 
     front(): void {
+        this.app.get("/api/1122/campus/maps/me", async (req: Request, res: Response) => {
+            if (!ADMIN_API_URL) return res.status(503).json({ error: "CAMPUS_MAP_RESOLVER_UNAVAILABLE" });
+            try {
+                const response = await axios.get(`${ADMIN_API_URL}/api/campus/maps/me`, {
+                    headers: this.authenticatedMapHeaders(req),
+                    params: {
+                        userId: req.header("X-User-ID") ?? undefined,
+                        primary_cursus_session_id: req.header("X-User-Cursus-Session-ID") ?? undefined,
+                    },
+                    validateStatus: () => true,
+                });
+                res.status(response.status).json(response.data);
+                return;
+            } catch {
+                res.status(502).json({ error: "CAMPUS_MAP_RESOLVER_FAILED" });
+                return;
+            }
+        });
+
+        this.app.post("/api/1122/campus/map-selection", async (req: Request, res: Response) => {
+            if (!ADMIN_API_URL) return res.status(503).json({ error: "CAMPUS_MAP_RESOLVER_UNAVAILABLE" });
+            try {
+                const response = await axios.post(
+                    `${ADMIN_API_URL}/api/campus/map-selection`,
+                    {
+                        mapId: req.body?.mapId,
+                        userId: req.header("X-User-ID") ?? undefined,
+                        primary_cursus_session_id: req.header("X-User-Cursus-Session-ID") ?? undefined,
+                    },
+                    {
+                        headers: this.authenticatedMapHeaders(req),
+                        validateStatus: () => true,
+                    }
+                );
+                const data = response.data as { redirectUrl?: string; error?: string };
+                if (response.status >= 200 && response.status < 300 && data.redirectUrl) {
+                    res.status(303).redirect(data.redirectUrl);
+                    return;
+                }
+                if (data.error === "MAP_SELECTION_NO_LONGER_AVAILABLE") {
+                    await this.redirectToStartRoom(req, res);
+                    return;
+                }
+                res.status(response.status).json(data);
+                return;
+            } catch {
+                res.status(502).json({ error: "CAMPUS_MAP_SELECTION_FAILED" });
+                return;
+            }
+        });
+
         this.app.get("/_/{*splat}", (req: Request, res: Response) => {
             debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
             /**
@@ -275,6 +354,53 @@ export class FrontController extends BaseHttpController {
             debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
             res.status(303).redirect(`${VITE_URL}${decodeURI(req.path)}`);
         });
+    }
+
+    private authenticatedMapHeaders(req: Request): Record<string, string> {
+        return {
+            Authorization: ADMIN_API_TOKEN ? `Bearer ${ADMIN_API_TOKEN}` : "",
+            "X-User-ID": req.header("X-User-ID") ?? "",
+            "X-User-Email": req.header("X-User-Email") ?? "",
+            "X-User-Username": req.header("X-User-Username") ?? req.header("X-User-Name") ?? "",
+            "X-User-Git-Username": req.header("X-User-Git-Username") ?? "",
+            "X-User-Cursus-ID": req.header("X-User-Cursus-ID") ?? "",
+            "X-User-Cursus-Session-ID": req.header("X-User-Cursus-Session-ID") ?? "",
+            "X-User-Cursus-Role": req.header("X-User-Cursus-Role") ?? "",
+        };
+    }
+
+    private displayMapSelector(
+        _req: Request,
+        res: Response,
+        maps: Array<{ id: string; name: string; description?: string; previewImageUrl?: string }>
+    ): void {
+        res.set("Cache-Control", "no-cache")
+            .type("html")
+            .send(
+                `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Select campus map</title><style>body{margin:0;font-family:Inter,system-ui,sans-serif;background:#101418;color:#f7f7f2}.wrap{max-width:960px;margin:0 auto;padding:48px 20px}h1{font-size:28px;margin:0 0 24px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.map{background:#1b2229;border:1px solid #33404a;border-radius:8px;padding:18px;text-align:left;color:inherit;min-height:150px}.map strong{font-size:18px}.map p{color:#bac4cc}.map button{margin-top:16px;padding:10px 14px;border:0;border-radius:6px;background:#2f8fed;color:white;font-weight:700;cursor:pointer}.thumb{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;margin-bottom:12px}</style></head><body><main class="wrap"><h1>Select your campus map</h1><div class="grid">${maps
+                    .map(
+                        (map) =>
+                            `<article class="map">${
+                                map.previewImageUrl
+                                    ? `<img class="thumb" src="${html(map.previewImageUrl)}" alt="">`
+                                    : ""
+                            }<strong>${html(map.name)}</strong>${
+                                map.description ? `<p>${html(map.description)}</p>` : ""
+                            }<form method="post" action="/api/1122/campus/map-selection"><input type="hidden" name="mapId" value="${html(
+                                map.id
+                            )}"><button>Enter</button></form></article>`
+                    )
+                    .join("")}</div></main></body></html>`
+            );
+    }
+
+    private displayMapUnavailable(res: Response): void {
+        res.status(503)
+            .set("Cache-Control", "no-cache")
+            .type("html")
+            .send(
+                `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Campus map unavailable</title><style>body{margin:0;font-family:Inter,system-ui,sans-serif;background:#101418;color:#f7f7f2}.wrap{max-width:640px;margin:0 auto;padding:64px 20px}p{color:#bac4cc}</style></head><body><main class="wrap"><h1>Campus map is currently unavailable</h1><p>Please try again later or contact a 1122 platform administrator.</p></main></body></html>`
+            );
     }
 
     private async displayFront(req: Request, res: Response, url: string) {

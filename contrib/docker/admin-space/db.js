@@ -115,6 +115,10 @@ db.exec("UPDATE maps SET play_path = url WHERE play_path IS NULL OR play_path = 
 db.exec("UPDATE maps SET map_url = url WHERE map_url IS NULL OR map_url = '';");
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_maps_slug ON maps(slug);");
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_maps_active_default ON maps(is_default) WHERE is_default = 1 AND status = 'active' AND deleted_at IS NULL;");
+db.exec("DROP INDEX IF EXISTS uq_active_session_map;");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_active_session_map_pair ON campus_map_cursus_sessions(gateway_cursus_session_id, campus_map_id) WHERE status = 'active' AND deleted_at IS NULL;");
+db.exec("CREATE INDEX IF NOT EXISTS idx_campus_map_cursus_sessions_map ON campus_map_cursus_sessions(campus_map_id);");
+db.exec("CREATE INDEX IF NOT EXISTS idx_maps_active_deleted ON maps(status, deleted_at);");
 
 function encryptionKey() {
   return crypto.createHash("sha256").update(process.env.ADMIN_ENCRYPTION_KEY || process.env.ADMIN_SESSION_SECRET || "change-this-admin-encryption-key").digest();

@@ -146,6 +146,7 @@ Environment variables for the Play service (frontend and pusher).
 | `VC_STAFF_BADGE_BACKGROUND` | No | Staff badge background color. |
 | `VC_STAFF_BADGE_TEXT` | No | Staff badge text color. |
 | `VC_REPORT_TIMEZONE` | No | 1122 report timezone. |
+| `ATTENDANCE_SESSION_STALE_AFTER_SECONDS` | No | Seconds after the last attendance heartbeat before an active session is expired. |
 
 ## Back Service
 

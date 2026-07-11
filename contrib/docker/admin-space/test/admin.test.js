@@ -152,15 +152,21 @@ test("Gateway token acquisition supports post and basic auth, caches tokens, and
 
 test("Gateway synchronization upserts and archives inside a snapshot transaction", () => {
   const app = require("../server");
+  db.prepare("DELETE FROM campus_map_cursus_sessions").run();
   db.prepare("DELETE FROM gateway_cursus_session_cache").run();
+  const mapId = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, status, is_default)
+    VALUES ('Sync Map', 'sync-map', 'https://maps.example/sync.tmj', '/~/sync/main.wam', 'remote_map_url', 'https://maps.example/sync.tmj', 'active', 0)`).run().lastInsertRowid;
   db.prepare(`INSERT INTO gateway_cursus_session_cache (gateway_cursus_id,gateway_cursus_session_id,cursus_name,cursus_session_name,cursus_session_slug,status,start_at,end_at,synced_at)
     VALUES (1,10,'Old','Old Active','old-active','active',NULL,NULL,'old'),(1,11,'Old','Existing Planned','existing-planned','planned',NULL,NULL,'old')`).run();
+  db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id, gateway_cursus_id, gateway_cursus_session_id, gateway_cursus_name, gateway_cursus_session_name)
+    VALUES (?, 1, 10, 'Old', 'Old Active')`).run(mapId);
   const summary = app.syncGatewayCursusSessions([
     { cursus_id: 1, cursus_session_id: 11, cursus_name: "Sahara", cursus_session_name: "Updated Planned", cursus_session_slug: "updated-planned", status: "planned", start_at: null, end_at: null },
     { cursus_id: 2, cursus_session_id: 12, cursus_name: "Atlas", cursus_session_name: "New Active", cursus_session_slug: "new-active", status: "active", start_at: null, end_at: null }
   ]);
-  assert.deepEqual({ total: summary.total, created: summary.created, updated: summary.updated, archived: summary.archived }, { total: 2, created: 1, updated: 1, archived: 1 });
+  assert.deepEqual({ total: summary.total, created: summary.created, updated: summary.updated, archived: summary.archived, assignmentsRemoved: summary.assignmentsRemoved }, { total: 2, created: 1, updated: 1, archived: 1, assignmentsRemoved: 1 });
   assert.equal(db.prepare("SELECT status FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=10").get().status, "archived");
+  assert.equal(db.prepare("SELECT status FROM campus_map_cursus_sessions WHERE gateway_cursus_session_id=10").get().status, "archived");
   assert.equal(db.prepare("SELECT cursus_session_name FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=11").get().cursus_session_name, "Updated Planned");
   assert.equal(db.prepare("SELECT status FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=12").get().status, "active");
 });
@@ -321,6 +327,8 @@ test("map resolver redirects users to their assigned cursus-session map", async 
     VALUES ('Default', 'default', 'https://maps.example/default.tmj', '/_/global/maps.example/default.tmj', 'remote_map_url', 'https://maps.example/default.tmj', 'active', 1)`).run().lastInsertRowid;
   const sessionMap = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, status, is_default)
     VALUES ('Sahara', 'sahara', 'https://maps.example/sahara.tmj', '/~/sahara-july-2026/main.wam', 'remote_map_url', 'https://maps.example/sahara.tmj', 'active', 0)`).run().lastInsertRowid;
+  db.prepare(`INSERT INTO gateway_cursus_session_cache (gateway_cursus_id,gateway_cursus_session_id,cursus_name,cursus_session_name,status)
+    VALUES (1, 12, 'Sahara', 'Sahara July 2026', 'active')`).run();
   db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id, gateway_cursus_id, gateway_cursus_session_id, gateway_cursus_name, gateway_cursus_session_name)
     VALUES (?, 1, 12, 'Sahara', 'Sahara July 2026')`).run(sessionMap);
   assert.ok(defaultMap);
@@ -348,4 +356,78 @@ test("map resolver redirects users to their assigned cursus-session map", async 
     });
     assert.deepEqual(await fallback.json(), { redirectUrl: "https://play.1122.localhost/_/global/maps.example/default.tmj" });
   } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
+test("map resolver shows selector for several assigned maps and validates selected map", async () => {
+  process.env.ADMIN_API_TOKEN = "admin-api-test-token";
+  process.env.PLAY_PUBLIC_URL = "https://play.1122.localhost";
+  db.prepare("DELETE FROM campus_map_cursus_sessions").run();
+  db.prepare("DELETE FROM gateway_cursus_session_cache").run();
+  db.prepare("DELETE FROM maps").run();
+  db.prepare(`INSERT INTO gateway_cursus_session_cache (gateway_cursus_id,gateway_cursus_session_id,cursus_name,cursus_session_name,status)
+    VALUES (1,22,'Core','Core July','active')`).run();
+  const firstMap = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, status, is_default, priority)
+    VALUES ('Alpha', 'alpha', 'https://maps.example/alpha.tmj', '/~/alpha/main.wam', 'remote_map_url', 'https://maps.example/alpha.tmj', 'active', 0, 20)`).run().lastInsertRowid;
+  const secondMap = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, status, is_default, priority)
+    VALUES ('Beta', 'beta', 'https://maps.example/beta.tmj', '/~/beta/main.wam', 'remote_map_url', 'https://maps.example/beta.tmj', 'active', 0, 10)`).run().lastInsertRowid;
+  db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id, gateway_cursus_id, gateway_cursus_session_id, gateway_cursus_name, gateway_cursus_session_name)
+    VALUES (?, 1, 22, 'Core', 'Core July'), (?, 1, 22, 'Core', 'Core July')`).run(firstMap, secondMap);
+  const app = require("../server");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const root = await fetch(`${base}/api/map?playUri=${encodeURIComponent("https://play.1122.localhost/")}&primary_cursus_session_id=22`, {
+      headers: { authorization: "Bearer admin-api-test-token" }
+    });
+    const selector = await root.json();
+    assert.equal(selector.mode, "selection");
+    assert.deepEqual(selector.maps.map((map) => map.name), ["Beta", "Alpha"]);
+
+    const selectedPath = await fetch(`${base}/api/map?playUri=${encodeURIComponent("https://play.1122.localhost/~/beta/main.wam")}&primary_cursus_session_id=22`, {
+      headers: { authorization: "Bearer admin-api-test-token" }
+    });
+    const payload = await selectedPath.json();
+    assert.equal(payload.mapUrl, "https://maps.example/beta.tmj");
+    assert.equal(payload.metadata.cursus_session_id, 22);
+
+    const selection = await fetch(`${base}/api/campus/map-selection`, {
+      method: "POST",
+      headers: { authorization: "Bearer admin-api-test-token", "content-type": "application/json", "x-user-cursus-session-id": "22" },
+      body: JSON.stringify({ mapId: String(secondMap) })
+    });
+    assert.deepEqual(await selection.json(), {
+      redirectUrl: "https://play.1122.localhost/~/beta/main.wam",
+      map: { id: String(secondMap), name: "Beta", description: "", slug: "beta", isDefault: false, previewImageUrl: "" }
+    });
+
+    const forbidden = await fetch(`${base}/api/campus/map-selection`, {
+      method: "POST",
+      headers: { authorization: "Bearer admin-api-test-token", "content-type": "application/json", "x-user-cursus-session-id": "22" },
+      body: JSON.stringify({ mapId: "https://evil.example/map.tmj" })
+    });
+    assert.equal(forbidden.status, 400);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
+test("map deletion archives assignments and protects the only default map", () => {
+  const app = require("../server");
+  db.prepare("DELETE FROM campus_map_cursus_sessions").run();
+  db.prepare("DELETE FROM gateway_cursus_session_cache").run();
+  db.prepare("DELETE FROM maps").run();
+  const onlyDefault = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, status, is_default)
+    VALUES ('Only Default', 'only-default', 'https://maps.example/default.tmj', '/_/global/maps.example/default.tmj', 'remote_map_url', 'https://maps.example/default.tmj', 'active', 1)`).run().lastInsertRowid;
+  assert.equal(app.deleteMap(onlyDefault).error, "DEFAULT_MAP_REQUIRED");
+  const replacement = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, status, is_default)
+    VALUES ('Replacement', 'replacement', 'https://maps.example/replacement.tmj', '/_/global/maps.example/replacement.tmj', 'remote_map_url', 'https://maps.example/replacement.tmj', 'active', 0)`).run().lastInsertRowid;
+  db.prepare(`INSERT INTO gateway_cursus_session_cache (gateway_cursus_id,gateway_cursus_session_id,cursus_name,cursus_session_name,status)
+    VALUES (1,33,'Core','Core Delete','active')`).run();
+  db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id, gateway_cursus_id, gateway_cursus_session_id, gateway_cursus_name, gateway_cursus_session_name)
+    VALUES (?, 1, 33, 'Core', 'Core Delete')`).run(onlyDefault);
+  const result = app.deleteMap(onlyDefault);
+  assert.equal(result.deleted, true);
+  assert.equal(result.assignmentsRemoved, 1);
+  assert.equal(db.prepare("SELECT deleted_at IS NOT NULL deleted FROM maps WHERE id=?").get(onlyDefault).deleted, 1);
+  assert.equal(db.prepare("SELECT status FROM campus_map_cursus_sessions WHERE campus_map_id=?").get(onlyDefault).status, "archived");
+  assert.equal(db.prepare("SELECT is_default FROM maps WHERE id=?").get(replacement).is_default, 1);
 });
