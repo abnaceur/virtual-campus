@@ -210,6 +210,10 @@ export class FrontController extends BaseHttpController {
             }
         });
 
+        this.app.get("/", (req: Request, res: Response) => {
+            return this.redirectToStartRoom(req, res);
+        });
+
         this.app.get("/_/{*splat}", (req: Request, res: Response) => {
             debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
             /**
@@ -266,10 +270,6 @@ export class FrontController extends BaseHttpController {
              * get infos from map file details
              */
             return this.displayFront(req, res, this.getFullUrl(req));
-        });
-
-        this.app.get("/", (req: Request, res: Response) => {
-            return this.redirectToStartRoom(req, res);
         });
 
         this.app.get("/index.html", (req: Request, res: Response) => {

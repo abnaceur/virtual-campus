@@ -151,6 +151,8 @@ services:
       FRONT_URL: ${PUBLIC_URL_SCHEME:-https}://${DOMAIN:-play.1122.localhost}
       UPLOADER_URL: ${PUBLIC_URL_SCHEME:-https}://uploader.1122.localhost
       ICON_URL: ${PUBLIC_URL_SCHEME:-https}://icon.1122.localhost
+      ADMIN_API_URL: http://admin-space:3003
+      ADMIN_API_TOKEN: ${VC_ADMIN_API_TOKEN:-dev-1122-admin-api-token}
       SECRET_KEY: ${SECRET_KEY:-dev-secret-key}
       MAP_STORAGE_API_TOKEN: ${MAP_STORAGE_API_TOKEN:-dev-map-storage-token}
       API_URL: back:50051
@@ -232,6 +234,7 @@ services:
     image: thecodingmachine/php:8.1-v4-apache-node12
     volumes:
       - ../../maps:/var/www/html
+      - ../../1122-maps:/var/www/html/1122-maps:ro
     environment:
       HOST: 0.0.0.0
       NODE_ENV: development

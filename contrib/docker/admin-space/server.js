@@ -512,6 +512,33 @@ function validatePlayPath(value) {
   if (!playPath.startsWith("/~/") && !playPath.startsWith("/_/") && !playPath.startsWith("/@/")) throw new Error("play_path must start with /~/, /_/, or /@/");
   return playPath;
 }
+function playPathFromRemoteMapUrl(mapUrl) {
+  try {
+    const url = new URL(String(mapUrl || "").trim());
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return `/_/global/${url.host}${url.pathname}`;
+  } catch {
+    return null;
+  }
+}
+function normalizeRemoteGlobalPlayPath(playPath, mapUrl) {
+  if (!String(playPath || "").startsWith("/_/")) return playPath;
+  return playPathFromRemoteMapUrl(mapUrl) || playPath;
+}
+function normalizeMapInputPlayPath({ playPath, mapType, mapUrl }) {
+  if (mapType === "remote_map_url") return normalizeRemoteGlobalPlayPath(playPath, mapUrl);
+  return playPath;
+}
+function effectiveMapPlayPath(map) {
+  const configuredPath = map.play_path || map.url;
+  if (map.map_type === "remote_map_url") return normalizeRemoteGlobalPlayPath(configuredPath, map.map_url || map.url);
+  return configuredPath;
+}
+function withEffectivePlayPath(map) {
+  if (!map) return map;
+  const effectivePlayPath = effectiveMapPlayPath(map);
+  return effectivePlayPath === map.play_path ? map : { ...map, play_path: effectivePlayPath };
+}
 function publicPlayUrl(pathname) {
   if (/^https?:\/\//.test(pathname)) return pathname;
   const domain = getSettingValue("PLAY_PUBLIC_URL", process.env.PLAY_PUBLIC_URL || "https://play.1122.localhost").replace(/\/$/, "");
@@ -528,18 +555,21 @@ function mapPayload(map, assignment = null) {
     metadata.map_slug = map.slug;
     metadata.map_name = map.name;
   }
-  return {
+  const payload = {
     mapUrl: map.map_url || map.url || null,
-    wamUrl: map.wam_url || null,
     authenticationMandatory: Boolean(map.authentication_mandatory),
-    group: assignment ? `cursus-session-${assignment.gateway_cursus_session_id}` : undefined,
+    group: assignment ? `cursus-session-${assignment.gateway_cursus_session_id}` : null,
     roomName: assignment?.gateway_cursus_session_name || map.name,
     metadata
   };
+  if (map.wam_url) payload.wamUrl = map.wam_url;
+  return payload;
 }
 function findDefaultMap() {
-  return db.prepare("SELECT * FROM maps WHERE is_default=1 AND status='active' AND deleted_at IS NULL ORDER BY priority ASC, id ASC LIMIT 1").get()
-    || db.prepare("SELECT * FROM maps WHERE status='active' AND deleted_at IS NULL ORDER BY priority ASC, id ASC LIMIT 1").get();
+  return withEffectivePlayPath(
+    db.prepare("SELECT * FROM maps WHERE is_default=1 AND status='active' AND deleted_at IS NULL ORDER BY priority ASC, id ASC LIMIT 1").get()
+      || db.prepare("SELECT * FROM maps WHERE status='active' AND deleted_at IS NULL ORDER BY priority ASC, id ASC LIMIT 1").get()
+  );
 }
 function safeMap(map) {
   return {
@@ -553,7 +583,7 @@ function safeMap(map) {
 }
 function isUsableMap(map) {
   if (!map || map.status !== "active" || map.deleted_at) return false;
-  try { validatePlayPath(map.play_path || map.url); } catch { return false; }
+  try { validatePlayPath(effectiveMapPlayPath(map)); } catch { return false; }
   return true;
 }
 function assignedMapsForSession(sessionId) {
@@ -561,7 +591,7 @@ function assignedMapsForSession(sessionId) {
   return db.prepare(`SELECT m.*, a.id assignment_id, a.gateway_cursus_id, a.gateway_cursus_session_id, a.gateway_cursus_name, a.gateway_cursus_session_name
     FROM campus_map_cursus_sessions a JOIN maps m ON m.id = a.campus_map_id
     WHERE a.gateway_cursus_session_id=? AND a.status='active' AND a.deleted_at IS NULL AND m.status='active' AND m.deleted_at IS NULL
-    ORDER BY a.priority ASC, m.priority ASC, m.name ASC, m.id ASC`).all(String(sessionId).trim()).filter(isUsableMap);
+    ORDER BY a.priority ASC, m.priority ASC, m.name ASC, m.id ASC`).all(String(sessionId).trim()).map(withEffectivePlayPath).filter(isUsableMap);
 }
 function resolveAuthenticatedMaps({ cursusSessionId, userId = "" } = {}) {
   const normalizedSessionId = String(cursusSessionId || "").trim();
@@ -626,7 +656,7 @@ function deleteMap(mapId, { adminUserId = null } = {}) {
     if (isEffectiveDefault && replacementDefault) {
       db.prepare("UPDATE maps SET is_default=0").run();
       db.prepare("UPDATE maps SET is_default=1, updated_at=CURRENT_TIMESTAMP WHERE id=?").run(replacementDefault.id);
-      db.prepare("INSERT INTO settings (key, value, type, category) VALUES ('START_ROOM_URL', ?, 'string', 'maps') ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP").run(replacementDefault.play_path);
+      db.prepare("INSERT INTO settings (key, value, type, category) VALUES ('START_ROOM_URL', ?, 'string', 'maps') ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP").run(effectiveMapPlayPath(replacementDefault));
     }
   });
   transaction();
@@ -1350,7 +1380,7 @@ app.post("/admin-users/:id", requireRoles("CAMPUS_ADMIN"), verifyCsrf, (req, res
 });
 
 app.get("/maps", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), (req, res) => {
-  const maps = db.prepare("SELECT * FROM maps WHERE deleted_at IS NULL ORDER BY is_default DESC, name").all();
+  const maps = db.prepare("SELECT * FROM maps WHERE deleted_at IS NULL ORDER BY is_default DESC, name").all().map(withEffectivePlayPath);
   const assignmentCounts = new Map(db.prepare("SELECT campus_map_id, COUNT(*) count FROM campus_map_cursus_sessions WHERE status='active' AND deleted_at IS NULL GROUP BY campus_map_id").all().map((row) => [Number(row.campus_map_id), row.count]));
   res.send(page(req, "Map management", `<section class="grid admin-grid"><article class="card"><h2>Campus maps</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Play path</th><th>Default</th><th>Assignments</th><th>Status</th><th></th></tr></thead><tbody>${maps.map((map) => `<tr><td><strong>${h(map.name)}</strong><small>${h(map.description || "")}</small></td><td><code>${h(map.play_path || map.url)}</code></td><td>${map.is_default ? "Yes" : "—"}</td><td>${fmtNumber(assignmentCounts.get(Number(map.id)) || 0)}</td><td>${badge(map.status)}</td><td><a href="/maps/${map.id}">Edit</a></td></tr>`).join("") || `<tr><td colspan="6" class="empty">No maps configured.</td></tr>`}</tbody></table></div></article><article class="card"><h2>Add map</h2><form method="post" action="/maps" class="stack">${csrf(req)}<label>Name<input name="name" required></label><label>Slug<input name="slug" placeholder="sahara-main"></label><label>Play path<input name="play_path" placeholder="/~/sahara-july-2026/main.wam" required></label><label>Map type<select name="map_type"><option value="remote_map_url">remote_map_url</option><option value="tmj">tmj</option><option value="wam">wam</option><option value="room_redirect">room_redirect</option></select></label><label>Map URL<input name="map_url" placeholder="https://maps.1122.ae/sahara/main.tmj"></label><label>WAM URL<input name="wam_url" placeholder="https://maps.1122.ae/sahara/main.wam"></label><label>Description<textarea name="description"></textarea></label><label class="check"><input type="checkbox" name="authentication_mandatory" checked> Authentication mandatory</label><label class="check"><input type="checkbox" name="is_default"> Default start room</label><button class="primary">Add map</button></form></article></section>`));
 });
@@ -1361,11 +1391,12 @@ app.post("/maps", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), verifyCsrf, (req,
     const mapType = ["wam", "tmj", "remote_map_url", "room_redirect"].includes(req.body.map_type) ? req.body.map_type : "remote_map_url";
     if ((mapType === "remote_map_url" || mapType === "tmj") && !req.body.map_url) throw new Error("Map URL is required for this map type");
     if (mapType === "wam" && !req.body.wam_url) throw new Error("WAM URL is required for WAM maps");
+    const storedPlayPath = normalizeMapInputPlayPath({ playPath, mapType, mapUrl: req.body.map_url || "" });
     const transaction = db.transaction(() => {
       if (req.body.is_default) db.prepare("UPDATE maps SET is_default = 0").run();
       const result = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, wam_url, description, authentication_mandatory, is_default, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`).run(req.body.name, slug, req.body.map_url || req.body.wam_url || playPath, playPath, mapType, req.body.map_url || null, req.body.wam_url || null, req.body.description, req.body.authentication_mandatory ? 1 : 0, req.body.is_default ? 1 : 0);
-      if (req.body.is_default) db.prepare("INSERT INTO settings (key, value, type, category) VALUES ('START_ROOM_URL', ?, 'string', 'maps') ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP").run(playPath);
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`).run(req.body.name, slug, req.body.map_url || req.body.wam_url || storedPlayPath, storedPlayPath, mapType, req.body.map_url || null, req.body.wam_url || null, req.body.description, req.body.authentication_mandatory ? 1 : 0, req.body.is_default ? 1 : 0);
+      if (req.body.is_default) db.prepare("INSERT INTO settings (key, value, type, category) VALUES ('START_ROOM_URL', ?, 'string', 'maps') ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP").run(storedPlayPath);
       return result.lastInsertRowid;
     });
     const id = transaction(); audit(req.admin.id, "CREATE", "map", id); flash(req, "success", "Map added.");
@@ -1373,7 +1404,7 @@ app.post("/maps", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), verifyCsrf, (req,
   res.redirect("/maps");
 });
 app.get("/maps/:id", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), (req, res) => {
-  const map = db.prepare("SELECT * FROM maps WHERE id = ? AND deleted_at IS NULL").get(req.params.id); if (!map) return res.status(404).send("Map not found");
+  const map = withEffectivePlayPath(db.prepare("SELECT * FROM maps WHERE id = ? AND deleted_at IS NULL").get(req.params.id)); if (!map) return res.status(404).send("Map not found");
   const assignments = db.prepare("SELECT * FROM campus_map_cursus_sessions WHERE campus_map_id=? AND deleted_at IS NULL ORDER BY status, gateway_cursus_session_name").all(map.id);
   const sessions = db.prepare("SELECT * FROM gateway_cursus_session_cache WHERE status IN ('active','planned') ORDER BY cursus_name, cursus_session_name").all();
   const assignmentCount = assignments.filter((item) => item.status === "active").length;
@@ -1383,11 +1414,12 @@ app.post("/maps/:id", requireRoles("CAMPUS_ADMIN", "MAP_MANAGER"), verifyCsrf, (
   try {
     const playPath = validatePlayPath(req.body.play_path);
     const mapType = ["wam", "tmj", "remote_map_url", "room_redirect"].includes(req.body.map_type) ? req.body.map_type : "remote_map_url";
+    const storedPlayPath = normalizeMapInputPlayPath({ playPath, mapType, mapUrl: req.body.map_url || "" });
     const transaction = db.transaction(() => {
       if (req.body.is_default) db.prepare("UPDATE maps SET is_default = 0").run();
       db.prepare(`UPDATE maps SET name=?, slug=?, url=?, play_path=?, map_type=?, map_url=?, wam_url=?, description=?, authentication_mandatory=?, is_default=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`)
-        .run(req.body.name, req.body.slug, req.body.map_url || req.body.wam_url || playPath, playPath, mapType, req.body.map_url || null, req.body.wam_url || null, req.body.description, req.body.authentication_mandatory ? 1 : 0, req.body.is_default ? 1 : 0, req.body.status, req.params.id);
-      if (req.body.is_default) db.prepare("INSERT INTO settings (key, value, type, category) VALUES ('START_ROOM_URL', ?, 'string', 'maps') ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP").run(playPath);
+        .run(req.body.name, req.body.slug, req.body.map_url || req.body.wam_url || storedPlayPath, storedPlayPath, mapType, req.body.map_url || null, req.body.wam_url || null, req.body.description, req.body.authentication_mandatory ? 1 : 0, req.body.is_default ? 1 : 0, req.body.status, req.params.id);
+      if (req.body.is_default) db.prepare("INSERT INTO settings (key, value, type, category) VALUES ('START_ROOM_URL', ?, 'string', 'maps') ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP").run(storedPlayPath);
     });
     transaction(); audit(req.admin.id, "UPDATE", "map", req.params.id); flash(req, "success", "Map updated.");
   } catch (error) { flash(req, "error", error.message || "Unable to update map."); }
@@ -1502,14 +1534,15 @@ app.get("/api/map", requireAdminApiToken, async (req, res) => {
   const requestedPath = (() => { try { return new URL(String(req.query.playUri || ""), "https://play.1122.localhost").pathname; } catch { return ""; } })();
   if (resolution.mode === "selection") {
     const selected = resolution.internalMaps.find((map) => requestedPath && requestedPath === map.play_path);
-    if (selected) return res.json({ ...mapPayload(selected, selected), mode: "single", fallbackUsed: false });
+    if (selected) return res.json(mapPayload(selected, selected));
+    if (requestedPath && requestedPath !== "/") return res.json({ redirectUrl: publicPlayUrl("/") });
     return res.json({ mode: "selection", fallbackUsed: false, maps: resolution.maps });
   }
   const expected = { map: resolution.internalMap, assignment: resolution.assignment };
   if (requestedPath === "/" || (requestedPath && requestedPath !== expected.map.play_path)) {
     return res.json({ redirectUrl: publicPlayUrl(expected.map.play_path) });
   }
-  return res.json({ ...mapPayload(expected.map, expected.assignment), mode: resolution.mode, fallbackUsed: resolution.fallbackUsed, reason: resolution.reason });
+  return res.json(mapPayload(expected.map, expected.assignment));
 });
 
 app.get("/api/campus/maps/me", requireAdminApiToken, (req, res) => {
@@ -1537,27 +1570,33 @@ app.post("/api/campus/map-selection", requireAdminApiToken, (req, res) => {
   }
 });
 
-app.get("/api/admin/maps", requireAdminApiToken, (req, res) => res.json({ maps: db.prepare("SELECT * FROM maps WHERE deleted_at IS NULL ORDER BY is_default DESC, priority ASC, name").all() }));
+app.get("/api/admin/maps", requireAdminApiToken, (req, res) => res.json({ maps: db.prepare("SELECT * FROM maps WHERE deleted_at IS NULL ORDER BY is_default DESC, priority ASC, name").all().map(withEffectivePlayPath) }));
 app.post("/api/admin/maps", requireAdminApiToken, (req, res) => {
   try {
     const body = req.body || {};
     const playPath = validatePlayPath(body.play_path);
+    const mapType = body.map_type || "remote_map_url";
+    const storedPlayPath = normalizeMapInputPlayPath({ playPath, mapType, mapUrl: body.map_url || "" });
     const result = db.prepare(`INSERT INTO maps (name,slug,url,play_path,map_type,map_url,wam_url,status,authentication_mandatory,is_default,priority,description,metadata_json)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(body.name, body.slug, body.map_url || body.wam_url || playPath, playPath, body.map_type || "remote_map_url", body.map_url || null, body.wam_url || null, body.status || "draft", body.authentication_mandatory === false ? 0 : 1, body.is_default ? 1 : 0, body.priority || 100, body.description || null, body.metadata_json ? JSON.stringify(body.metadata_json) : null);
-    res.status(201).json(db.prepare("SELECT * FROM maps WHERE id=?").get(result.lastInsertRowid));
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(body.name, body.slug, body.map_url || body.wam_url || storedPlayPath, storedPlayPath, mapType, body.map_url || null, body.wam_url || null, body.status || "draft", body.authentication_mandatory === false ? 0 : 1, body.is_default ? 1 : 0, body.priority || 100, body.description || null, body.metadata_json ? JSON.stringify(body.metadata_json) : null);
+    res.status(201).json(withEffectivePlayPath(db.prepare("SELECT * FROM maps WHERE id=?").get(result.lastInsertRowid)));
   } catch (error) { res.status(400).json({ error: error.message }); }
 });
 app.get("/api/admin/maps/:id", requireAdminApiToken, (req, res) => {
-  const map = db.prepare("SELECT * FROM maps WHERE id=? AND deleted_at IS NULL").get(req.params.id);
+  const map = withEffectivePlayPath(db.prepare("SELECT * FROM maps WHERE id=? AND deleted_at IS NULL").get(req.params.id));
   return map ? res.json(map) : res.sendStatus(404);
 });
 app.patch("/api/admin/maps/:id", requireAdminApiToken, (req, res) => {
   const current = db.prepare("SELECT * FROM maps WHERE id=? AND deleted_at IS NULL").get(req.params.id);
   if (!current) return res.sendStatus(404);
   const body = req.body || {};
+  const mapType = body.map_type ?? current.map_type;
+  const playPath = body.play_path ? validatePlayPath(body.play_path) : current.play_path;
+  const mapUrl = body.map_url ?? current.map_url;
+  const storedPlayPath = normalizeMapInputPlayPath({ playPath, mapType, mapUrl });
   db.prepare(`UPDATE maps SET name=?,slug=?,url=?,play_path=?,map_type=?,map_url=?,wam_url=?,status=?,authentication_mandatory=?,is_default=?,priority=?,description=?,metadata_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
-    .run(body.name ?? current.name, body.slug ?? current.slug, body.map_url ?? body.wam_url ?? current.url, body.play_path ?? current.play_path, body.map_type ?? current.map_type, body.map_url ?? current.map_url, body.wam_url ?? current.wam_url, body.status ?? current.status, body.authentication_mandatory === undefined ? current.authentication_mandatory : body.authentication_mandatory ? 1 : 0, body.is_default === undefined ? current.is_default : body.is_default ? 1 : 0, body.priority ?? current.priority, body.description ?? current.description, body.metadata_json ? JSON.stringify(body.metadata_json) : current.metadata_json, req.params.id);
-  res.json(db.prepare("SELECT * FROM maps WHERE id=?").get(req.params.id));
+    .run(body.name ?? current.name, body.slug ?? current.slug, body.map_url ?? body.wam_url ?? current.url, storedPlayPath, mapType, mapUrl, body.wam_url ?? current.wam_url, body.status ?? current.status, body.authentication_mandatory === undefined ? current.authentication_mandatory : body.authentication_mandatory ? 1 : 0, body.is_default === undefined ? current.is_default : body.is_default ? 1 : 0, body.priority ?? current.priority, body.description ?? current.description, body.metadata_json ? JSON.stringify(body.metadata_json) : current.metadata_json, req.params.id);
+  res.json(withEffectivePlayPath(db.prepare("SELECT * FROM maps WHERE id=?").get(req.params.id)));
 });
 app.delete("/api/admin/maps/:id", requireAdminApiToken, (req, res) => {
   const result = deleteMap(req.params.id, { adminUserId: null });

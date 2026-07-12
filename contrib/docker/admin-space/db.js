@@ -61,7 +61,6 @@ CREATE TABLE IF NOT EXISTS campus_map_cursus_sessions (
   deleted_at TEXT,
   FOREIGN KEY(campus_map_id) REFERENCES maps(id) ON DELETE CASCADE
 );
-CREATE UNIQUE INDEX IF NOT EXISTS uq_active_session_map ON campus_map_cursus_sessions(gateway_cursus_session_id) WHERE status = 'active' AND deleted_at IS NULL;
 CREATE TABLE IF NOT EXISTS gateway_cursus_session_cache (
   gateway_cursus_id INTEGER NOT NULL,
   gateway_cursus_session_id INTEGER PRIMARY KEY,

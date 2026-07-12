@@ -715,12 +715,14 @@ class ConnectionManager {
         }
 
         const opidWokaNamePolicy = this.currentRoom?.opidWokaNamePolicy;
-        if (ENABLE_OPENID && username != undefined) {
+        if (username != undefined) {
             // The authenticated OpenID identity is authoritative. This also replaces
             // a name left in localStorage by an earlier anonymous session.
             localUserStore.setOAuthUsername(username);
         }
-        if (username != undefined && opidWokaNamePolicy != undefined) {
+        if (username != undefined && !ENABLE_OPENID) {
+            gameManager.setPlayerName(username);
+        } else if (username != undefined && opidWokaNamePolicy != undefined) {
             if (hasCapability("api/save-name")) {
                 gameManager.setPlayerName(username);
             } else {

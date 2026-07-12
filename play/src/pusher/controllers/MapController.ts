@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Request, Response } from "express";
 import { errors } from "jose";
 import Debug from "debug";
-import { DISABLE_ANONYMOUS } from "../enums/EnvironmentVariable";
+import { DISABLE_ANONYMOUS, ENABLE_OPENID } from "../enums/EnvironmentVariable";
 import { adminService } from "../services/AdminService";
 import { validateQuery } from "../services/QueryValidator";
 import { BaseHttpController } from "./BaseHttpController";
@@ -77,6 +77,10 @@ export class MapController extends BaseHttpController {
                 if (DISABLE_ANONYMOUS && mapDetailsParsed.success) {
                     mapDetails = mapDetailsParsed.data;
                     mapDetails.authenticationMandatory = true;
+                }
+                if (!DISABLE_ANONYMOUS && !ENABLE_OPENID && mapDetailsParsed.success) {
+                    mapDetails = mapDetailsParsed.data;
+                    mapDetails.authenticationMandatory = false;
                 }
 
                 res.json(mapDetails);

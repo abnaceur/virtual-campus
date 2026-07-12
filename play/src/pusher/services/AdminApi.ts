@@ -35,6 +35,8 @@ import {
 } from "../enums/EnvironmentVariable";
 import { IceServer as IceServerSchema } from "./IceServer";
 import type { AdminInterface } from "./AdminInterface";
+import { localCompanionService } from "./LocalCompanionSevice";
+import { localWokaService } from "./LocalWokaService";
 import type { AuthTokenData } from "./JWTTokenManager";
 import { jwtTokenManager } from "./JWTTokenManager";
 import { ShortMapDescriptionList } from "./ShortMapDescription";
@@ -456,6 +458,29 @@ class AdminApi implements AdminInterface {
                 details: "The server answered with an invalid response. The administrator has been notified.",
             };
         } catch (err) {
+            if (isAxiosError(err) && err.response?.status === 404) {
+                console.warn("Admin API /api/room/access is not implemented; falling back to local room access.");
+                const characterTextures = await localWokaService.fetchWokaDetails(characterTextureIds);
+                const companionTexture = companionTextureId
+                    ? await localCompanionService.fetchCompanionDetails(companionTextureId)
+                    : undefined;
+                return {
+                    status: "ok",
+                    email: userIdentifier,
+                    userUuid: userIdentifier,
+                    tags: [],
+                    messages: [],
+                    visitCardUrl: null,
+                    isCharacterTexturesValid: characterTextures !== undefined,
+                    characterTextures: characterTextures ?? [],
+                    isCompanionTextureValid: companionTextureId ? companionTexture !== undefined : true,
+                    companionTexture,
+                    activatedInviteUser: true,
+                    canEdit: false,
+                    world: "localWorld",
+                    canRecord: false,
+                };
+            }
             let message = "Unknown error";
             if (isAxiosError(err)) {
                 Sentry.captureException(err);

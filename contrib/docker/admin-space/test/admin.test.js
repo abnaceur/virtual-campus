@@ -358,6 +358,73 @@ test("map resolver redirects users to their assigned cursus-session map", async 
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
 
+test("map resolver returns schema-compatible payload for remote default map urls", async () => {
+  process.env.ADMIN_API_TOKEN = "admin-api-test-token";
+  process.env.PLAY_PUBLIC_URL = "https://play.1122.localhost";
+  db.prepare("DELETE FROM campus_map_cursus_sessions").run();
+  db.prepare("DELETE FROM gateway_cursus_session_cache").run();
+  db.prepare("DELETE FROM maps").run();
+  db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, wam_url, status, is_default, authentication_mandatory)
+    VALUES ('1122 main campus', '1122-main-campus', 'https://maps.1122.localhost/1122-maps/my-map/map-1122-campus.json', '/_/global/maps.1122.localhost/1122-maps/my-map/map-1122-campus.json', 'remote_map_url', 'https://maps.1122.localhost/1122-maps/my-map/map-1122-campus.json', NULL, 'active', 1, 1)`).run();
+  const app = require("../server");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const response = await fetch(`${base}/api/map?playUri=${encodeURIComponent("https://play.1122.localhost/_/global/maps.1122.localhost/1122-maps/my-map/map-1122-campus.json")}`, {
+      headers: { authorization: "Bearer admin-api-test-token" }
+    });
+    const payload = await response.json();
+    assert.equal(payload.mapUrl, "https://maps.1122.localhost/1122-maps/my-map/map-1122-campus.json");
+    assert.equal(payload.group, null);
+    assert.equal(payload.authenticationMandatory, true);
+    assert.equal(Object.hasOwn(payload, "wamUrl"), false);
+    assert.equal(Object.hasOwn(payload, "mode"), false);
+    assert.equal(Object.hasOwn(payload, "fallbackUsed"), false);
+    assert.equal(Object.hasOwn(payload, "reason"), false);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
+test("map resolver canonicalizes stale global play paths from remote map url", async () => {
+  process.env.ADMIN_API_TOKEN = "admin-api-test-token";
+  process.env.PLAY_PUBLIC_URL = "https://play.1122.localhost";
+  db.prepare("DELETE FROM campus_map_cursus_sessions").run();
+  db.prepare("DELETE FROM gateway_cursus_session_cache").run();
+  db.prepare("DELETE FROM maps").run();
+  db.prepare(`INSERT INTO gateway_cursus_session_cache (gateway_cursus_id,gateway_cursus_session_id,cursus_name,cursus_session_name,status)
+    VALUES (1, 1, 'Sahara2026', 'Sahara 2026 - 1', 'active')`).run();
+  const mapId = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, wam_url, status, is_default, authentication_mandatory)
+    VALUES ('1122 main campus', '1122-main-campus', 'https://maps.1122.localhost/1122-maps/my-map/map-1122-campus.json', '/_/global/maps.1122.localhost/1122-maps/my-map/map-old.json', 'remote_map_url', 'https://maps.1122.localhost/1122-maps/my-map/map-1122-campus.json', NULL, 'active', 0, 1)`).run().lastInsertRowid;
+  db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id, gateway_cursus_id, gateway_cursus_session_id, gateway_cursus_name, gateway_cursus_session_name)
+    VALUES (?, 1, 1, 'Sahara2026', 'Sahara 2026 - 1')`).run(mapId);
+  const app = require("../server");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const root = await fetch(`${base}/api/map?playUri=${encodeURIComponent("https://play.1122.localhost/")}&primary_cursus_session_id=1`, {
+      headers: { authorization: "Bearer admin-api-test-token" }
+    });
+    assert.deepEqual(await root.json(), {
+      redirectUrl: "https://play.1122.localhost/_/global/maps.1122.localhost/1122-maps/my-map/map-1122-campus.json"
+    });
+
+    const stalePath = await fetch(`${base}/api/map?playUri=${encodeURIComponent("https://play.1122.localhost/_/global/maps.1122.localhost/1122-maps/my-map/map-old.json")}&primary_cursus_session_id=1`, {
+      headers: { authorization: "Bearer admin-api-test-token" }
+    });
+    assert.deepEqual(await stalePath.json(), {
+      redirectUrl: "https://play.1122.localhost/_/global/maps.1122.localhost/1122-maps/my-map/map-1122-campus.json"
+    });
+
+    const selected = await fetch(`${base}/api/map?playUri=${encodeURIComponent("https://play.1122.localhost/_/global/maps.1122.localhost/1122-maps/my-map/map-1122-campus.json")}&primary_cursus_session_id=1`, {
+      headers: { authorization: "Bearer admin-api-test-token" }
+    });
+    const payload = await selected.json();
+    assert.equal(payload.mapUrl, "https://maps.1122.localhost/1122-maps/my-map/map-1122-campus.json");
+    assert.equal(payload.metadata.cursus_session_id, 1);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
 test("map resolver shows selector for several assigned maps and validates selected map", async () => {
   process.env.ADMIN_API_TOKEN = "admin-api-test-token";
   process.env.PLAY_PUBLIC_URL = "https://play.1122.localhost";
@@ -407,6 +474,50 @@ test("map resolver shows selector for several assigned maps and validates select
       body: JSON.stringify({ mapId: "https://evil.example/map.tmj" })
     });
     assert.equal(forbidden.status, 400);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
+test("map resolver revalidates refreshed room paths after assignment changes", async () => {
+  process.env.ADMIN_API_TOKEN = "admin-api-test-token";
+  process.env.PLAY_PUBLIC_URL = "https://play.1122.localhost";
+  db.prepare("DELETE FROM campus_map_cursus_sessions").run();
+  db.prepare("DELETE FROM gateway_cursus_session_cache").run();
+  db.prepare("DELETE FROM maps").run();
+  db.prepare(`INSERT INTO gateway_cursus_session_cache (gateway_cursus_id,gateway_cursus_session_id,cursus_name,cursus_session_name,status)
+    VALUES (1,44,'Core','Core Refresh','active')`).run();
+  const oldMap = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, status, is_default, priority)
+    VALUES ('Old Map', 'old-map', 'https://maps.example/old.tmj', '/~/old/main.wam', 'remote_map_url', 'https://maps.example/old.tmj', 'active', 0, 10)`).run().lastInsertRowid;
+  const newMap = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, status, is_default, priority)
+    VALUES ('New Map', 'new-map', 'https://maps.example/new.tmj', '/~/new/main.wam', 'remote_map_url', 'https://maps.example/new.tmj', 'active', 0, 10)`).run().lastInsertRowid;
+  const extraMap = db.prepare(`INSERT INTO maps (name, slug, url, play_path, map_type, map_url, status, is_default, priority)
+    VALUES ('Extra Map', 'extra-map', 'https://maps.example/extra.tmj', '/~/extra/main.wam', 'remote_map_url', 'https://maps.example/extra.tmj', 'active', 0, 20)`).run().lastInsertRowid;
+  db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id, gateway_cursus_id, gateway_cursus_session_id, gateway_cursus_name, gateway_cursus_session_name)
+    VALUES (?, 1, 44, 'Core', 'Core Refresh')`).run(oldMap);
+  const app = require("../server");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const requestMap = (playUri) => fetch(`${base}/api/map?playUri=${encodeURIComponent(playUri)}&primary_cursus_session_id=44`, {
+    headers: { authorization: "Bearer admin-api-test-token" }
+  }).then((response) => response.json());
+  try {
+    assert.equal((await requestMap("https://play.1122.localhost/~/old/main.wam")).mapUrl, "https://maps.example/old.tmj");
+
+    db.prepare("UPDATE campus_map_cursus_sessions SET status='archived', deleted_at=CURRENT_TIMESTAMP WHERE campus_map_id=?").run(oldMap);
+    db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id, gateway_cursus_id, gateway_cursus_session_id, gateway_cursus_name, gateway_cursus_session_name)
+      VALUES (?, 1, 44, 'Core', 'Core Refresh')`).run(newMap);
+    assert.deepEqual(await requestMap("https://play.1122.localhost/~/old/main.wam"), {
+      redirectUrl: "https://play.1122.localhost/~/new/main.wam"
+    });
+
+    db.prepare(`INSERT INTO campus_map_cursus_sessions (campus_map_id, gateway_cursus_id, gateway_cursus_session_id, gateway_cursus_name, gateway_cursus_session_name)
+      VALUES (?, 1, 44, 'Core', 'Core Refresh')`).run(extraMap);
+    assert.deepEqual(await requestMap("https://play.1122.localhost/~/old/main.wam"), {
+      redirectUrl: "https://play.1122.localhost/"
+    });
+    const selector = await requestMap("https://play.1122.localhost/");
+    assert.equal(selector.mode, "selection");
+    assert.deepEqual(selector.maps.map((map) => map.name), ["New Map", "Extra Map"]);
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
 

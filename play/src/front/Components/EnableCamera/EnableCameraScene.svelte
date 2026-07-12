@@ -35,7 +35,7 @@
 
     let selectedCamera: string | undefined = undefined;
     let selectedMicrophone: string | undefined = undefined;
-    const sound = new Audio("/resources/objects/webrtc-in.mp3");
+    const sound = new Audio("/resources/objects/webrtc-in-ding.mp3");
 
     let legalStrings: string[] = [];
     if (legals?.termsOfUseUrl) {
