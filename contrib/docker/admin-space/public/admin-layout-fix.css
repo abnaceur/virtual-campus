@@ -1,9 +1,7 @@
 /* Desktop shell stability override.
  *
- * The admin shell is applied directly to <body>. Using body as a two-column
- * grid caused the main content track to collapse in some desktop browser and
- * zoom combinations. Keep the mobile drawer behavior unchanged and use an
- * explicit flex shell for desktop widths.
+ * The admin shell is applied directly to <body>. Keep the mobile drawer
+ * behavior unchanged while using an explicit flex shell for desktop widths.
  */
 
 :root {
@@ -15,6 +13,10 @@
   --muted: var(--color-text-muted);
 }
 
+/* The global button rule has higher selector specificity than .nav-backdrop.
+ * Force navigation-only controls to remain hidden on desktop so the backdrop
+ * cannot become a full-size flex item and push the main page off-screen.
+ */
 @media (min-width: 901px) {
   body.admin-shell,
   body.admin-shell.sidebar-collapsed {
@@ -35,14 +37,22 @@
     width: 76px;
   }
 
+  body.admin-shell > .nav-backdrop,
+  body.admin-shell .nav-trigger,
+  body.admin-shell .sidebar-close {
+    display: none !important;
+  }
+
   body.admin-shell > .main {
     display: block;
     flex: 1 1 auto;
     width: 0;
     min-width: 0;
     max-width: none;
+    min-height: 100vh;
     overflow: visible;
     visibility: visible;
+    background: var(--color-app-bg);
   }
 
   body.admin-shell > .main > .topbar,
