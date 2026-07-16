@@ -1,0 +1,59 @@
+/* Desktop shell stability override.
+ *
+ * The admin shell is applied directly to <body>. Using body as a two-column
+ * grid caused the main content track to collapse in some desktop browser and
+ * zoom combinations. Keep the mobile drawer behavior unchanged and use an
+ * explicit flex shell for desktop widths.
+ */
+
+:root {
+  /* Compatibility aliases used by attendance.css. */
+  --blue: var(--color-primary);
+  --cyan: #39c4df;
+  --green: var(--color-success);
+  --red: var(--color-error);
+  --muted: var(--color-text-muted);
+}
+
+@media (min-width: 901px) {
+  body.admin-shell,
+  body.admin-shell.sidebar-collapsed {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    min-height: 100vh;
+    align-items: stretch;
+  }
+
+  body.admin-shell > .sidebar {
+    flex: 0 0 var(--nav-width);
+    width: var(--nav-width);
+  }
+
+  body.admin-shell.sidebar-collapsed > .sidebar {
+    flex-basis: 76px;
+    width: 76px;
+  }
+
+  body.admin-shell > .main {
+    display: block;
+    flex: 1 1 auto;
+    width: 0;
+    min-width: 0;
+    max-width: none;
+    overflow: visible;
+    visibility: visible;
+  }
+
+  body.admin-shell > .main > .topbar,
+  body.admin-shell > .main > .page-content {
+    width: 100%;
+    min-width: 0;
+    visibility: visible;
+  }
+
+  body.admin-shell > .main > .page-content {
+    max-width: 1600px;
+    margin-inline: auto;
+  }
+}
