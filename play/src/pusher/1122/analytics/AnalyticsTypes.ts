@@ -276,3 +276,98 @@ export type CampusAnalyticsSettings = {
     staffBadgeText: string;
     reportTimezone: string;
 };
+
+export type CampusHourlyActivityAggregate = {
+    bucketStart: Date;
+    timezone: string;
+    campusMapId?: number;
+    mapSlug?: string;
+    cursusId?: number;
+    cursusSessionId?: number;
+    tagSlug?: string;
+    uniqueUsers: number;
+    peakConcurrentUsers: number;
+    connectedSeconds: number;
+    sessionCount: number;
+    successfulJoinCount: number;
+    failedJoinCount: number;
+    expiredSessionCount: number;
+    duplicateSessionCount: number;
+    interactionCount: number;
+    uniqueInteractors: number;
+    staffConnectedSeconds: number;
+};
+
+export type LearnerDailyEngagement = {
+    attendanceDate: string;
+    timezone: string;
+    userUuid: string;
+    cursusId?: number;
+    cursusSessionId?: number;
+    connectedSeconds: number;
+    activeSessionCount: number;
+    successfulJoinCount: number;
+    failedJoinCount: number;
+    duplicateSessionCount: number;
+    interactionCount: number;
+    uniquePeerCount: number;
+    staffInteractionCount: number;
+    mapCount: number;
+    firstConnectedAt?: Date;
+    lastDisconnectedAt?: Date;
+    longestSessionSeconds: number;
+    attendanceTargetMet: boolean;
+    calculatedAt?: Date;
+};
+
+export type LearnerRiskSnapshot = {
+    id: string;
+    calculatedForDate: string;
+    timezone: string;
+    userUuid: string;
+    cursusSessionId?: number;
+    riskScore: number;
+    riskLevel: "Healthy" | "Watch" | "At risk" | "Critical" | "Insufficient data";
+    riskFactors: Record<string, unknown>;
+    metrics: Record<string, unknown>;
+    modelVersion: string;
+    createdAt?: Date;
+};
+
+export type LearnerIntervention = {
+    id: string;
+    userUuid: string;
+    cursusSessionId?: number;
+    riskSnapshot: Record<string, unknown>;
+    interventionType: string;
+    status: string;
+    priority: string;
+    note: string;
+    assignedAdminUuid?: string;
+    dueAt?: Date;
+    resolvedAt?: Date;
+    resolutionNote?: string;
+    createdBy: string;
+    createdAt: Date;
+    updatedAt: Date;
+};
+
+export type DashboardSetting = {
+    key: string;
+    value: Record<string, unknown>;
+    updatedBy?: string;
+    updatedAt: Date;
+};
+
+export type AssignedLearnerRosterEntry = {
+    userUuid: string;
+    username?: string;
+    email?: string;
+    displayName?: string;
+    cursusId?: number;
+    cursusSessionId?: number;
+    source: "gateway" | "import" | "manual";
+    status: "active" | "inactive" | "archived";
+    assignedAt?: Date;
+    syncedAt?: Date;
+};

@@ -40,7 +40,7 @@ export function normalizeVisualTagPayload(value: unknown): VisualTagPayload | un
         }
         try {
             return normalizeVisualTagPayload(JSON.parse(value));
-        } catch (_error) {
+        } catch {
             return undefined;
         }
     }

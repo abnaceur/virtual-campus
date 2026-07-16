@@ -1,10 +1,12 @@
 import { once } from "events";
+import { randomUUID } from "crypto";
 import type { Application, NextFunction, Request, Response } from "express";
 import express from "express";
 import { analyticsRepository } from "../db/Database";
 import { userTagService } from "../tags/UserTagService";
 import type { CampusTagDefinition } from "../analytics/AnalyticsTypes";
 import { admin1122DashboardService } from "./Admin1122DashboardService";
+import { admin1122DecisionDashboardService } from "./Admin1122DecisionDashboardService";
 import { admin1122ExportService } from "./Admin1122ExportService";
 import { admin1122AuthMiddleware } from "./Admin1122AuthMiddleware";
 
@@ -59,6 +61,51 @@ function attendanceFilter(req: Request) {
     };
 }
 
+function analyticsFilter(req: Request) {
+    return {
+        ...attendanceFilter(req),
+        comparisonMode: typeof req.query.comparisonMode === "string" ? req.query.comparisonMode : undefined,
+        comparisonCursusSessionId: parseNumber(req.query.comparisonCursusSessionId),
+        includeStaff: req.query.includeStaff === "true",
+        includeDuplicateConnections: req.query.includeDuplicateConnections === "true",
+        activeUsersOnly: req.query.activeUsersOnly === "true",
+        weekdays:
+            typeof req.query.weekdays === "string"
+                ? req.query.weekdays
+                      .split(",")
+                      .map(Number)
+                      .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+                : undefined,
+        hourFrom: parseNumber(req.query.hourFrom),
+        hourTo: parseNumber(req.query.hourTo),
+        userStatus: typeof req.query.userStatus === "string" ? req.query.userStatus : undefined,
+        tag: typeof req.query.tag === "string" ? req.query.tag : undefined,
+        eventCategory: typeof req.query.eventCategory === "string" ? req.query.eventCategory : undefined,
+    };
+}
+
+function validateAnalyticsRequest(req: Request, res: Response): boolean {
+    const from = parseDate(req.query.from);
+    const to = parseDate(req.query.to);
+    if ((req.query.from && !from) || (req.query.to && !to)) {
+        res.status(400).json({ error: "INVALID_DATE_RANGE" });
+        return false;
+    }
+    if (from && to && from > to) {
+        res.status(400).json({ error: "INVALID_DATE_RANGE" });
+        return false;
+    }
+    if (from && to && to.getTime() - from.getTime() > 370 * 24 * 60 * 60 * 1000) {
+        res.status(400).json({ error: "DATE_RANGE_TOO_LARGE" });
+        return false;
+    }
+    if (typeof req.query.timezone === "string" && !/^[A-Za-z_]+\/[A-Za-z_]+$/.test(req.query.timezone)) {
+        res.status(400).json({ error: "INVALID_TIMEZONE" });
+        return false;
+    }
+    return true;
+}
+
 function handleAdminApiError(error: unknown, _req: Request, res: Response, _next: NextFunction): void {
     const message = error instanceof Error ? error.message : String(error);
     console.error("1122 admin API error:", message);
@@ -68,6 +115,7 @@ function handleAdminApiError(error: unknown, _req: Request, res: Response, _next
 export class Admin1122Controller {
     public constructor(app: Application) {
         const router = express.Router();
+        router.use(express.json({ limit: "1mb" }));
         router.use(admin1122AuthMiddleware);
 
         router.get("/dashboard/summary", async (req, res, next) => {
@@ -571,8 +619,286 @@ export class Admin1122Controller {
             }
         });
 
+        this.registerDecisionAnalyticsRoutes(router);
+
         router.use(handleAdminApiError);
         app.use("/api/1122/admin", router);
+    }
+
+    private registerDecisionAnalyticsRoutes(router: express.Router): void {
+        const withFilter =
+            (handler: (req: Request, res: Response, filter: ReturnType<typeof analyticsFilter>) => Promise<void>) =>
+            async (req: Request, res: Response, next: NextFunction) => {
+                try {
+                    if (!validateAnalyticsRequest(req, res)) {
+                        return;
+                    }
+                    await handler(req, res, analyticsFilter(req));
+                } catch (error) {
+                    next(error);
+                }
+            };
+
+        router.get(
+            "/analytics/overview",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.getOverview(filter));
+            })
+        );
+        router.get(
+            "/analytics/attendance/trend",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.getAttendanceTrend(filter));
+            })
+        );
+        router.get(
+            "/analytics/attendance/matrix",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.getAttendanceMatrix(filter));
+            })
+        );
+        router.get(
+            "/analytics/attendance/hourly",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.getHourlyActivity(filter));
+            })
+        );
+        router.get(
+            "/analytics/learners",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.listLearners(filter));
+            })
+        );
+        router.get(
+            "/analytics/learners/:userUuid",
+            withFilter(async (req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.getLearner(req.params.userUuid, filter));
+            })
+        );
+        router.get(
+            "/analytics/learners/:userUuid/risk",
+            withFilter(async (req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.getLearnerRisk(req.params.userUuid, filter));
+            })
+        );
+        router.get(
+            "/analytics/cursus-sessions",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.listCursusSessions(filter));
+            })
+        );
+        router.get(
+            "/analytics/cursus-sessions/:id",
+            withFilter(async (req, res, filter) => {
+                const id = Number(req.params.id);
+                if (!Number.isFinite(id)) {
+                    res.status(400).json({ error: "INVALID_CURSUS_SESSION_ID" });
+                    return;
+                }
+                res.json(await admin1122DecisionDashboardService.getCursusSession(id, filter));
+            })
+        );
+        router.get(
+            "/analytics/maps",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.listMaps(filter));
+            })
+        );
+        router.get(
+            "/analytics/maps/:id",
+            withFilter(async (req, res, filter) => {
+                const id = Number(req.params.id);
+                if (!Number.isFinite(id)) {
+                    res.status(400).json({ error: "INVALID_MAP_ID" });
+                    return;
+                }
+                res.json(await admin1122DecisionDashboardService.getMap(id, filter));
+            })
+        );
+        router.get(
+            "/analytics/interactions",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.getInteractions(filter));
+            })
+        );
+        router.get(
+            "/analytics/interactions/network",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.getInteractionNetwork(filter));
+            })
+        );
+        router.get(
+            "/analytics/staff-coverage",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.getStaffCoverage(filter));
+            })
+        );
+        router.get(
+            "/analytics/connection-quality",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.getConnectionQuality(filter));
+            })
+        );
+        router.get(
+            "/analytics/insights",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.listInsights(filter));
+            })
+        );
+        router.get(
+            "/analytics/settings",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.getSettings(filter));
+            })
+        );
+        router.put("/analytics/settings", async (req, res, next) => {
+            try {
+                const body = (req.body ?? {}) as Record<string, unknown>;
+                if (typeof body.key !== "string" || typeof body.value !== "object" || body.value === null) {
+                    res.status(400).json({ error: "INVALID_SETTING" });
+                    return;
+                }
+                const before = await analyticsRepository.getDashboardSetting(body.key);
+                const after = await admin1122DecisionDashboardService.updateSetting(
+                    body.key,
+                    body.value as Record<string, unknown>,
+                    req.header("x-admin-user") ?? undefined
+                );
+                await analyticsRepository.addAuditLog({
+                    adminUserUuid: req.header("x-admin-user") ?? undefined,
+                    adminEmail: req.header("x-admin-email") ?? undefined,
+                    action: "DASHBOARD_SETTING_UPDATE",
+                    targetType: "dashboard_setting",
+                    targetId: body.key,
+                    before: before ? { value: before.value } : undefined,
+                    after: after ? { value: after.value } : undefined,
+                    createdAt: new Date(),
+                });
+                res.json(after);
+            } catch (error) {
+                next(error);
+            }
+        });
+        router.post("/analytics/backfill", async (req, res, next) => {
+            try {
+                if (!validateAnalyticsRequest(req, res)) {
+                    return;
+                }
+                const result = await admin1122DecisionDashboardService.runBackfill(analyticsFilter(req));
+                await analyticsRepository.addAuditLog({
+                    adminUserUuid: req.header("x-admin-user") ?? undefined,
+                    adminEmail: req.header("x-admin-email") ?? undefined,
+                    action: "DASHBOARD_BACKFILL_REQUEST",
+                    targetType: "analytics_backfill",
+                    targetId: "decision_dashboard",
+                    after: result,
+                    createdAt: new Date(),
+                });
+                res.json(result);
+            } catch (error) {
+                next(error);
+            }
+        });
+        router.get(
+            "/analytics/interventions",
+            withFilter(async (_req, res, filter) => {
+                res.json(await admin1122DecisionDashboardService.listInterventions(filter));
+            })
+        );
+        router.post("/analytics/interventions", async (req, res, next) => {
+            try {
+                const body = (req.body ?? {}) as Record<string, unknown>;
+                if (typeof body.userUuid !== "string" || typeof body.interventionType !== "string") {
+                    res.status(400).json({ error: "INVALID_INTERVENTION" });
+                    return;
+                }
+                const now = new Date();
+                const intervention = {
+                    id: randomUUID(),
+                    userUuid: body.userUuid,
+                    cursusSessionId: typeof body.cursusSessionId === "number" ? body.cursusSessionId : undefined,
+                    riskSnapshot:
+                        typeof body.riskSnapshot === "object" && body.riskSnapshot !== null
+                            ? (body.riskSnapshot as Record<string, unknown>)
+                            : {},
+                    interventionType: body.interventionType,
+                    status: typeof body.status === "string" ? body.status : "open",
+                    priority: typeof body.priority === "string" ? body.priority : "medium",
+                    note: typeof body.note === "string" ? body.note : "",
+                    assignedAdminUuid: typeof body.assignedAdminUuid === "string" ? body.assignedAdminUuid : undefined,
+                    dueAt: parseDate(body.dueAt),
+                    resolvedAt: undefined,
+                    resolutionNote: undefined,
+                    createdBy: req.header("x-admin-user") ?? "unknown-admin",
+                    createdAt: now,
+                    updatedAt: now,
+                };
+                await analyticsRepository.createLearnerIntervention(intervention);
+                await analyticsRepository.addAuditLog({
+                    adminUserUuid: req.header("x-admin-user") ?? undefined,
+                    adminEmail: req.header("x-admin-email") ?? undefined,
+                    action: "LEARNER_INTERVENTION_CREATE",
+                    targetType: "learner_intervention",
+                    targetId: intervention.id,
+                    after: intervention,
+                    createdAt: now,
+                });
+                res.status(201).json(intervention);
+            } catch (error) {
+                next(error);
+            }
+        });
+        router.patch("/analytics/interventions/:id", async (req, res, next) => {
+            try {
+                const before = (await analyticsRepository.listLearnerInterventions({ limit: 1, offset: 0 })).find(
+                    (intervention) => intervention.id === req.params.id
+                );
+                const after = await analyticsRepository.updateLearnerIntervention(req.params.id, req.body ?? {});
+                if (!after) {
+                    res.status(404).json({ error: "INTERVENTION_NOT_FOUND" });
+                    return;
+                }
+                await analyticsRepository.addAuditLog({
+                    adminUserUuid: req.header("x-admin-user") ?? undefined,
+                    adminEmail: req.header("x-admin-email") ?? undefined,
+                    action: "LEARNER_INTERVENTION_UPDATE",
+                    targetType: "learner_intervention",
+                    targetId: req.params.id,
+                    before,
+                    after,
+                    createdAt: new Date(),
+                });
+                res.json(after);
+            } catch (error) {
+                next(error);
+            }
+        });
+        router.post("/analytics/interventions/:id/resolve", async (req, res, next) => {
+            try {
+                const body = (req.body ?? {}) as Record<string, unknown>;
+                const after = await analyticsRepository.updateLearnerIntervention(req.params.id, {
+                    status: "resolved",
+                    resolvedAt: new Date(),
+                    resolutionNote: typeof body.resolutionNote === "string" ? body.resolutionNote : undefined,
+                });
+                if (!after) {
+                    res.status(404).json({ error: "INTERVENTION_NOT_FOUND" });
+                    return;
+                }
+                await analyticsRepository.addAuditLog({
+                    adminUserUuid: req.header("x-admin-user") ?? undefined,
+                    adminEmail: req.header("x-admin-email") ?? undefined,
+                    action: "LEARNER_INTERVENTION_RESOLVE",
+                    targetType: "learner_intervention",
+                    targetId: req.params.id,
+                    after,
+                    createdAt: new Date(),
+                });
+                res.json(after);
+            } catch (error) {
+                next(error);
+            }
+        });
     }
 
     private parseTagDefinition(

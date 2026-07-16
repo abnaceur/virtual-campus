@@ -240,6 +240,168 @@ describe("1122 virtual campus analytics", () => {
         });
     });
 
+    it("stores decision intelligence aggregate, risk, setting and intervention records in memory", async () => {
+        const { InMemoryAnalyticsRepository } = await import(
+            "../../src/pusher/1122/db/repositories/InMemoryAnalyticsRepository"
+        );
+        const repository = new InMemoryAnalyticsRepository();
+        const bucketStart = new Date("2026-07-10T08:00:00.000Z");
+
+        await repository.upsertHourlyAggregate({
+            bucketStart,
+            timezone: "Asia/Dubai",
+            campusMapId: 1,
+            mapSlug: "main",
+            cursusId: 2,
+            cursusSessionId: 3,
+            tagSlug: "learner",
+            uniqueUsers: 12,
+            peakConcurrentUsers: 8,
+            connectedSeconds: 3600,
+            sessionCount: 14,
+            successfulJoinCount: 13,
+            failedJoinCount: 1,
+            expiredSessionCount: 0,
+            duplicateSessionCount: 2,
+            interactionCount: 20,
+            uniqueInteractors: 9,
+            staffConnectedSeconds: 600,
+        });
+        await repository.upsertHourlyAggregate({
+            bucketStart: new Date("2026-07-10T09:00:00.000Z"),
+            timezone: "Asia/Dubai",
+            uniqueUsers: 4,
+            peakConcurrentUsers: 3,
+            connectedSeconds: 1200,
+            sessionCount: 4,
+            successfulJoinCount: 4,
+            failedJoinCount: 0,
+            expiredSessionCount: 0,
+            duplicateSessionCount: 0,
+            interactionCount: 2,
+            uniqueInteractors: 2,
+            staffConnectedSeconds: 0,
+        });
+        await repository.upsertLearnerDailyEngagement({
+            attendanceDate: "2026-07-10",
+            timezone: "Asia/Dubai",
+            userUuid: "learner-1",
+            cursusId: 2,
+            cursusSessionId: 3,
+            connectedSeconds: 3600,
+            activeSessionCount: 2,
+            successfulJoinCount: 2,
+            failedJoinCount: 1,
+            duplicateSessionCount: 0,
+            interactionCount: 5,
+            uniquePeerCount: 3,
+            staffInteractionCount: 1,
+            mapCount: 2,
+            firstConnectedAt: bucketStart,
+            lastDisconnectedAt: new Date("2026-07-10T09:00:00.000Z"),
+            longestSessionSeconds: 2400,
+            attendanceTargetMet: true,
+        });
+        await repository.saveLearnerRiskSnapshot({
+            id: "00000000-0000-0000-0000-000000000901",
+            calculatedForDate: "2026-07-10",
+            timezone: "Asia/Dubai",
+            userUuid: "learner-1",
+            cursusSessionId: 3,
+            riskScore: 50,
+            riskLevel: "At risk",
+            riskFactors: { inactivity: 30, lowAttendance: 20 },
+            metrics: { connectedSeconds: 3600 },
+            modelVersion: "v1",
+        });
+        await repository.saveLearnerRiskSnapshot({
+            id: "00000000-0000-0000-0000-000000000903",
+            calculatedForDate: "2026-07-10",
+            timezone: "Asia/Dubai",
+            userUuid: "learner-2",
+            riskScore: 10,
+            riskLevel: "Healthy",
+            riskFactors: {},
+            metrics: {},
+            modelVersion: "v1",
+        });
+        await repository.saveLearnerRiskSnapshot({
+            id: "00000000-0000-0000-0000-000000000904",
+            calculatedForDate: "2026-07-10",
+            timezone: "Asia/Dubai",
+            userUuid: "learner-2",
+            riskScore: 25,
+            riskLevel: "Watch",
+            riskFactors: { lowAttendance: 25 },
+            metrics: {},
+            modelVersion: "v1",
+        });
+        await repository.upsertDashboardSetting({
+            key: "risk_model",
+            value: { inactivityDays: 3 },
+            updatedBy: "admin-1",
+        });
+        await repository.createLearnerIntervention({
+            id: "00000000-0000-0000-0000-000000000902",
+            userUuid: "learner-1",
+            cursusSessionId: 3,
+            riskSnapshot: { riskScore: 50 },
+            interventionType: "attendance follow-up",
+            status: "open",
+            priority: "high",
+            note: "Follow up with learner",
+            createdBy: "admin-1",
+            createdAt: bucketStart,
+            updatedAt: bucketStart,
+        });
+        await repository.upsertAssignedLearners([
+            {
+                userUuid: "learner-1",
+                username: "learner-one",
+                displayName: "Learner One",
+                cursusId: 2,
+                cursusSessionId: 3,
+                source: "gateway",
+                status: "active",
+                assignedAt: bucketStart,
+            },
+        ]);
+        const updatedIntervention = await repository.updateLearnerIntervention("00000000-0000-0000-0000-000000000902", {
+            status: "in progress",
+            assignedAdminUuid: "admin-2",
+            updatedAt: new Date("2026-07-10T10:00:00.000Z"),
+        });
+
+        const hourlyActivity = await repository.listHourlyActivity({ timezone: "Asia/Dubai", limit: 10, offset: 0 });
+        expect(hourlyActivity).toMatchObject([
+            { mapSlug: "main", uniqueUsers: 12, failedJoinCount: 1 },
+            { uniqueUsers: 4 },
+        ]);
+        expect(hourlyActivity[1]?.campusMapId).toBeUndefined();
+        expect(hourlyActivity[1]?.cursusSessionId).toBeUndefined();
+        expect(
+            await repository.listLearnerDailyEngagement({ userUuid: "learner-1", limit: 10, offset: 0 })
+        ).toMatchObject([{ attendanceTargetMet: true, uniquePeerCount: 3 }]);
+        expect(
+            await repository.listLearnerRiskSnapshots({ userUuid: "learner-1", limit: 10, offset: 0 })
+        ).toMatchObject([{ riskLevel: "At risk", riskScore: 50 }]);
+        expect(
+            await repository.listLearnerRiskSnapshots({ userUuid: "learner-2", limit: 10, offset: 0 })
+        ).toMatchObject([{ id: "00000000-0000-0000-0000-000000000903", riskLevel: "Watch", riskScore: 25 }]);
+        expect(await repository.getDashboardSetting("risk_model")).toMatchObject({
+            value: { inactivityDays: 3 },
+            updatedBy: "admin-1",
+        });
+        expect(updatedIntervention).toMatchObject({ status: "in progress", assignedAdminUuid: "admin-2" });
+        expect(await repository.listLearnerInterventions({ status: "in progress", limit: 10, offset: 0 })).toHaveLength(
+            1
+        );
+        expect(await repository.countAssignedLearners({ cursusSessionId: 3, status: "active" })).toBe(1);
+        expect(
+            await repository.listAssignedLearners({ cursusSessionId: 3, status: "active", limit: 10, offset: 0 })
+        ).toMatchObject([{ userUuid: "learner-1", source: "gateway" }]);
+    });
+
     it("merges overlapping tabs into unique connected time", async () => {
         const { InMemoryAnalyticsRepository } = await import(
             "../../src/pusher/1122/db/repositories/InMemoryAnalyticsRepository"

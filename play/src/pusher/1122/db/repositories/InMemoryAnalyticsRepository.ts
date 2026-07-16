@@ -13,6 +13,12 @@ import type {
     UserAttendanceDayDetail,
     UserAttendanceSummary,
     CampusUserTag,
+    CampusHourlyActivityAggregate,
+    DashboardSetting,
+    LearnerDailyEngagement,
+    LearnerIntervention,
+    LearnerRiskSnapshot,
+    AssignedLearnerRosterEntry,
 } from "../../analytics/AnalyticsTypes";
 import type {
     AnalyticsRepository,
@@ -35,6 +41,12 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
     private readonly tags: CampusUserTag[] = [];
     private readonly interactions: CampusInteractionEvent[] = [];
     private readonly auditLogs: CampusAdminAuditLog[] = [];
+    private readonly hourlyAggregates = new Map<string, CampusHourlyActivityAggregate>();
+    private readonly learnerDailyEngagement = new Map<string, LearnerDailyEngagement>();
+    private readonly learnerRiskSnapshots = new Map<string, LearnerRiskSnapshot>();
+    private readonly dashboardSettings = new Map<string, DashboardSetting>();
+    private readonly interventions = new Map<string, LearnerIntervention>();
+    private readonly assignedLearners = new Map<string, AssignedLearnerRosterEntry>();
     private readonly tagDefinitions = new Map<
         string,
         Omit<CampusTagDefinition, "usageCount" | "assignedUsersCount" | "onlineUsersCount">
@@ -647,6 +659,189 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
         };
     }
 
+    public upsertHourlyAggregate(row: CampusHourlyActivityAggregate): Promise<void> {
+        this.hourlyAggregates.set(hourlyAggregateKey(row), row);
+        return Promise.resolve();
+    }
+
+    public listHourlyActivity(filter: CampusAttendanceFilter): Promise<CampusHourlyActivityAggregate[]> {
+        return Promise.resolve(
+            Array.from(this.hourlyAggregates.values())
+                .filter((row) => {
+                    if (filter.from && row.bucketStart < filter.from) return false;
+                    if (filter.to && row.bucketStart > filter.to) return false;
+                    if (filter.timezone && row.timezone !== filter.timezone) return false;
+                    if (filter.campusMapId && row.campusMapId !== filter.campusMapId) return false;
+                    if (filter.mapSlug && row.mapSlug !== filter.mapSlug) return false;
+                    if (filter.cursusId && row.cursusId !== filter.cursusId) return false;
+                    if (filter.cursusSessionId && row.cursusSessionId !== filter.cursusSessionId) return false;
+                    return true;
+                })
+                .sort((a, b) => a.bucketStart.getTime() - b.bucketStart.getTime())
+                .slice(filter.offset, filter.offset + filter.limit)
+        );
+    }
+
+    public upsertLearnerDailyEngagement(row: LearnerDailyEngagement): Promise<void> {
+        this.learnerDailyEngagement.set(`${row.attendanceDate}:${row.timezone}:${row.userUuid}`, {
+            ...row,
+            calculatedAt: row.calculatedAt ?? new Date(),
+        });
+        return Promise.resolve();
+    }
+
+    public listLearnerDailyEngagement(filter: CampusAttendanceFilter): Promise<LearnerDailyEngagement[]> {
+        return Promise.resolve(
+            Array.from(this.learnerDailyEngagement.values())
+                .filter((row) => {
+                    if (filter.from && row.attendanceDate < filter.from.toISOString().slice(0, 10)) return false;
+                    if (filter.to && row.attendanceDate > filter.to.toISOString().slice(0, 10)) return false;
+                    if (filter.timezone && row.timezone !== filter.timezone) return false;
+                    if (filter.userUuid && row.userUuid !== filter.userUuid) return false;
+                    if (filter.cursusId && row.cursusId !== filter.cursusId) return false;
+                    if (filter.cursusSessionId && row.cursusSessionId !== filter.cursusSessionId) return false;
+                    return true;
+                })
+                .sort(
+                    (a, b) => b.attendanceDate.localeCompare(a.attendanceDate) || a.userUuid.localeCompare(b.userUuid)
+                )
+                .slice(filter.offset, filter.offset + filter.limit)
+        );
+    }
+
+    public saveLearnerRiskSnapshot(snapshot: LearnerRiskSnapshot): Promise<void> {
+        const key = [
+            snapshot.calculatedForDate,
+            snapshot.timezone,
+            snapshot.userUuid,
+            snapshot.cursusSessionId ?? "",
+            snapshot.modelVersion,
+        ].join(":");
+        const existing = this.learnerRiskSnapshots.get(key);
+        this.learnerRiskSnapshots.set(key, {
+            ...snapshot,
+            id: existing?.id ?? snapshot.id,
+            createdAt: existing?.createdAt ?? snapshot.createdAt ?? new Date(),
+        });
+        return Promise.resolve();
+    }
+
+    public listLearnerRiskSnapshots(filter: {
+        userUuid?: string;
+        calculatedForDate?: string;
+        cursusSessionId?: number;
+        modelVersion?: string;
+        limit: number;
+        offset: number;
+    }): Promise<LearnerRiskSnapshot[]> {
+        return Promise.resolve(
+            Array.from(this.learnerRiskSnapshots.values())
+                .filter((snapshot) => {
+                    if (filter.userUuid && snapshot.userUuid !== filter.userUuid) return false;
+                    if (filter.calculatedForDate && snapshot.calculatedForDate !== filter.calculatedForDate)
+                        return false;
+                    if (filter.cursusSessionId && snapshot.cursusSessionId !== filter.cursusSessionId) return false;
+                    if (filter.modelVersion && snapshot.modelVersion !== filter.modelVersion) return false;
+                    return true;
+                })
+                .sort(
+                    (a, b) =>
+                        b.calculatedForDate.localeCompare(a.calculatedForDate) || a.userUuid.localeCompare(b.userUuid)
+                )
+                .slice(filter.offset, filter.offset + filter.limit)
+        );
+    }
+
+    public getDashboardSetting(key: string): Promise<DashboardSetting | undefined> {
+        return Promise.resolve(this.dashboardSettings.get(key));
+    }
+
+    public upsertDashboardSetting(setting: Omit<DashboardSetting, "updatedAt"> & { updatedAt?: Date }): Promise<void> {
+        this.dashboardSettings.set(setting.key, { ...setting, updatedAt: setting.updatedAt ?? new Date() });
+        return Promise.resolve();
+    }
+
+    public createLearnerIntervention(intervention: LearnerIntervention): Promise<void> {
+        this.interventions.set(intervention.id, intervention);
+        return Promise.resolve();
+    }
+
+    public updateLearnerIntervention(
+        id: string,
+        patch: Partial<Omit<LearnerIntervention, "id" | "createdAt" | "createdBy">>
+    ): Promise<LearnerIntervention | undefined> {
+        const existing = this.interventions.get(id);
+        if (!existing) {
+            return Promise.resolve(undefined);
+        }
+        const updated = { ...existing, ...patch, updatedAt: patch.updatedAt ?? new Date() };
+        this.interventions.set(id, updated);
+        return Promise.resolve(updated);
+    }
+
+    public listLearnerInterventions(filter: {
+        userUuid?: string;
+        cursusSessionId?: number;
+        status?: string;
+        limit: number;
+        offset: number;
+    }): Promise<LearnerIntervention[]> {
+        return Promise.resolve(
+            Array.from(this.interventions.values())
+                .filter((intervention) => {
+                    if (filter.userUuid && intervention.userUuid !== filter.userUuid) return false;
+                    if (filter.cursusSessionId && intervention.cursusSessionId !== filter.cursusSessionId) return false;
+                    if (filter.status && intervention.status !== filter.status) return false;
+                    return true;
+                })
+                .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+                .slice(filter.offset, filter.offset + filter.limit)
+        );
+    }
+
+    public upsertAssignedLearners(entries: AssignedLearnerRosterEntry[]): Promise<void> {
+        for (const entry of entries) {
+            this.assignedLearners.set(assignedLearnerKey(entry), {
+                ...entry,
+                status: entry.status ?? "active",
+                syncedAt: entry.syncedAt ?? new Date(),
+            });
+        }
+        return Promise.resolve();
+    }
+
+    public listAssignedLearners(filter: {
+        cursusId?: number;
+        cursusSessionId?: number;
+        status?: string;
+        limit: number;
+        offset: number;
+    }): Promise<AssignedLearnerRosterEntry[]> {
+        return Promise.resolve(
+            Array.from(this.assignedLearners.values())
+                .filter((entry) => {
+                    if (filter.cursusId && entry.cursusId !== filter.cursusId) return false;
+                    if (filter.cursusSessionId && entry.cursusSessionId !== filter.cursusSessionId) return false;
+                    if (filter.status && entry.status !== filter.status) return false;
+                    return true;
+                })
+                .sort((a, b) =>
+                    (a.displayName ?? a.username ?? a.userUuid).localeCompare(b.displayName ?? b.username ?? b.userUuid)
+                )
+                .slice(filter.offset, filter.offset + filter.limit)
+        );
+    }
+
+    public countAssignedLearners(filter: {
+        cursusId?: number;
+        cursusSessionId?: number;
+        status?: string;
+    }): Promise<number> {
+        return this.listAssignedLearners({ ...filter, limit: Number.MAX_SAFE_INTEGER, offset: 0 }).then(
+            (entries) => entries.length
+        );
+    }
+
     private filterSessions(filter: Partial<CampusAttendanceFilter>): CampusAttendanceSession[] {
         return Array.from(this.sessions.values()).filter((session) => {
             if (filter.from && session.startedAt < filter.from) return false;
@@ -838,6 +1033,20 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
             cursusSessionId: filter.cursusSessionId,
         }).some((session) => sessionOverlaps(session, event.occurredAt, new Date(event.occurredAt.getTime() + 1)));
     }
+}
+
+function hourlyAggregateKey(row: CampusHourlyActivityAggregate): string {
+    return [
+        row.bucketStart.toISOString(),
+        row.timezone,
+        row.campusMapId ?? "",
+        row.cursusSessionId ?? "",
+        row.tagSlug ?? "",
+    ].join(":");
+}
+
+function assignedLearnerKey(entry: AssignedLearnerRosterEntry): string {
+    return `${entry.userUuid}:${entry.cursusSessionId ?? ""}`;
 }
 
 function addMonth(month: string): string {

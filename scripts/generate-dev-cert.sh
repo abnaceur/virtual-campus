@@ -10,6 +10,11 @@ if [[ -f "$CERT_FILE" && -f "$KEY_FILE" ]]; then
   exit 0
 fi
 
+if [[ "${ALLOW_UNTRUSTED_DEV_CERT:-false}" != "true" ]]; then
+  "$ROOT_DIR/scripts/setup-local-certs.sh"
+  exit 0
+fi
+
 if ! command -v openssl >/dev/null 2>&1; then
   echo "openssl is required to generate the local development TLS certificate."
   exit 1
@@ -26,9 +31,13 @@ openssl req \
   -keyout "$KEY_FILE" \
   -out "$CERT_FILE" \
   -subj "/CN=*.1122.localhost" \
-  -addext "subjectAltName=DNS:*.1122.localhost,DNS:1122.localhost,DNS:localhost"
+  -addext "subjectAltName=DNS:1122.localhost,DNS:*.1122.localhost,DNS:localhost,IP:127.0.0.1,IP:::1"
 
 chmod 600 "$KEY_FILE"
 chmod 644 "$CERT_FILE"
 
-echo "Generated local TLS certificate at $CERT_FILE"
+cat <<EOF
+WARNING: Generated an untrusted local TLS certificate at $CERT_FILE.
+Browser iframe camera and microphone permissions may fail until the certificate is trusted.
+Run scripts/setup-local-certs.sh with mkcert for the trusted development certificate.
+EOF

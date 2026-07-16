@@ -2,9 +2,9 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CERT_DIR="${CERT_DIR:-$ROOT_DIR/.local-certs}"
-CERT_FILE="${CERT_FILE:-$CERT_DIR/1122.localhost.pem}"
-KEY_FILE="${KEY_FILE:-$CERT_DIR/1122.localhost-key.pem}"
+CERT_DIR="${CERT_DIR:-$ROOT_DIR/contrib/docker/certs}"
+CERT_FILE="${CERT_FILE:-$CERT_DIR/dev-cert.pem}"
+KEY_FILE="${KEY_FILE:-$CERT_DIR/dev-key.pem}"
 
 LOCAL_HOSTS=(
   "1122.localhost"
@@ -149,6 +149,10 @@ install_mkcert() {
   install_mkcert_from_official_binary
 }
 
+if [[ -f "$CERT_FILE" && -f "$KEY_FILE" ]]; then
+  exit 0
+fi
+
 install_mkcert || {
   print_manual_install_help
   exit 1
@@ -172,7 +176,5 @@ Private key: $KEY_FILE
 The certificate covers:
   ${LOCAL_HOSTS[*]}
 
-Restart the local stack after creating the certificate:
-  docker compose down
-  docker compose up
+The development Traefik service reads this certificate automatically.
 EOF

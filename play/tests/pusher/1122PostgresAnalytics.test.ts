@@ -205,4 +205,157 @@ describePostgres("1122 PostgreSQL analytics repository", () => {
         expect(dashboard.maps[0]?.interactionCount).toBe(1);
         expect(dashboard.cursusSessions[0]?.interactionCount).toBe(1);
     });
+
+    it("persists decision intelligence foundation records", async () => {
+        await repository.initialise();
+        const bucketStart = new Date("2026-07-10T08:00:00.000Z");
+
+        await repository.upsertHourlyAggregate({
+            bucketStart,
+            timezone: "Asia/Dubai",
+            campusMapId: 10,
+            mapSlug: "map-a",
+            cursusId: 20,
+            cursusSessionId: 30,
+            tagSlug: "learner",
+            uniqueUsers: 7,
+            peakConcurrentUsers: 5,
+            connectedSeconds: 7200,
+            sessionCount: 8,
+            successfulJoinCount: 7,
+            failedJoinCount: 1,
+            expiredSessionCount: 0,
+            duplicateSessionCount: 1,
+            interactionCount: 11,
+            uniqueInteractors: 6,
+            staffConnectedSeconds: 1800,
+        });
+        await repository.upsertHourlyAggregate({
+            bucketStart: new Date("2026-07-10T09:00:00.000Z"),
+            timezone: "Asia/Dubai",
+            uniqueUsers: 3,
+            peakConcurrentUsers: 2,
+            connectedSeconds: 900,
+            sessionCount: 3,
+            successfulJoinCount: 3,
+            failedJoinCount: 0,
+            expiredSessionCount: 0,
+            duplicateSessionCount: 0,
+            interactionCount: 1,
+            uniqueInteractors: 1,
+            staffConnectedSeconds: 0,
+        });
+        await repository.upsertLearnerDailyEngagement({
+            attendanceDate: "2026-07-10",
+            timezone: "Asia/Dubai",
+            userUuid: "pg-user",
+            cursusId: 20,
+            cursusSessionId: 30,
+            connectedSeconds: 7200,
+            activeSessionCount: 2,
+            successfulJoinCount: 2,
+            failedJoinCount: 1,
+            duplicateSessionCount: 1,
+            interactionCount: 3,
+            uniquePeerCount: 2,
+            staffInteractionCount: 1,
+            mapCount: 1,
+            firstConnectedAt: bucketStart,
+            lastDisconnectedAt: new Date("2026-07-10T10:00:00.000Z"),
+            longestSessionSeconds: 3600,
+            attendanceTargetMet: true,
+        });
+        await repository.saveLearnerRiskSnapshot({
+            id: "00000000-0000-0000-0000-000000000901",
+            calculatedForDate: "2026-07-10",
+            timezone: "Asia/Dubai",
+            userUuid: "pg-user",
+            cursusSessionId: 30,
+            riskScore: 25,
+            riskLevel: "Watch",
+            riskFactors: { lowAttendance: 25 },
+            metrics: { connectedSeconds: 7200 },
+            modelVersion: "v1",
+        });
+        await repository.saveLearnerRiskSnapshot({
+            id: "00000000-0000-0000-0000-000000000903",
+            calculatedForDate: "2026-07-10",
+            timezone: "Asia/Dubai",
+            userUuid: "pg-all-campus-user",
+            riskScore: 10,
+            riskLevel: "Healthy",
+            riskFactors: {},
+            metrics: {},
+            modelVersion: "v1",
+        });
+        await repository.saveLearnerRiskSnapshot({
+            id: "00000000-0000-0000-0000-000000000904",
+            calculatedForDate: "2026-07-10",
+            timezone: "Asia/Dubai",
+            userUuid: "pg-all-campus-user",
+            riskScore: 25,
+            riskLevel: "Watch",
+            riskFactors: { lowAttendance: 25 },
+            metrics: {},
+            modelVersion: "v1",
+        });
+        await repository.upsertDashboardSetting({
+            key: "attendance_target",
+            value: { minimumDailyMinutes: 30 },
+            updatedBy: "admin-1",
+        });
+        await repository.createLearnerIntervention({
+            id: "00000000-0000-0000-0000-000000000902",
+            userUuid: "pg-user",
+            cursusSessionId: 30,
+            riskSnapshot: { riskScore: 25 },
+            interventionType: "mentor outreach",
+            status: "open",
+            priority: "medium",
+            note: "Check in",
+            createdBy: "admin-1",
+            createdAt: bucketStart,
+            updatedAt: bucketStart,
+        });
+        await repository.upsertAssignedLearners([
+            {
+                userUuid: "pg-user",
+                username: "pg-user",
+                displayName: "Postgres User",
+                cursusId: 20,
+                cursusSessionId: 30,
+                source: "gateway",
+                status: "active",
+                assignedAt: bucketStart,
+            },
+        ]);
+
+        expect(await repository.listHourlyActivity({ timezone: "Asia/Dubai", limit: 10, offset: 0 })).toMatchObject([
+            { mapSlug: "map-a", uniqueUsers: 7, interactionCount: 11 },
+            { campusMapId: undefined, cursusSessionId: undefined, uniqueUsers: 3 },
+        ]);
+        expect(
+            await repository.listLearnerDailyEngagement({ userUuid: "pg-user", limit: 10, offset: 0 })
+        ).toMatchObject([{ attendanceTargetMet: true, connectedSeconds: 7200 }]);
+        expect(await repository.listLearnerRiskSnapshots({ userUuid: "pg-user", limit: 10, offset: 0 })).toMatchObject([
+            { riskLevel: "Watch", riskScore: 25 },
+        ]);
+        expect(
+            await repository.listLearnerRiskSnapshots({ userUuid: "pg-all-campus-user", limit: 10, offset: 0 })
+        ).toMatchObject([{ id: "00000000-0000-0000-0000-000000000903", riskLevel: "Watch", riskScore: 25 }]);
+        expect(await repository.getDashboardSetting("attendance_target")).toMatchObject({
+            value: { minimumDailyMinutes: 30 },
+        });
+        expect(
+            await repository.updateLearnerIntervention("00000000-0000-0000-0000-000000000902", {
+                status: "resolved",
+                resolutionNote: "Resolved in test",
+            })
+        ).toMatchObject({ status: "resolved", resolutionNote: "Resolved in test" });
+        expect(await repository.listLearnerInterventions({ status: "resolved", limit: 10, offset: 0 })).toHaveLength(1);
+        expect(await repository.countAssignedLearners({ cursusSessionId: 30, status: "active" })).toBe(1);
+        expect(
+            await repository.listAssignedLearners({ cursusSessionId: 30, status: "active", limit: 10, offset: 0 })
+        ).toMatchObject([{ userUuid: "pg-user", source: "gateway" }]);
+    });
 });

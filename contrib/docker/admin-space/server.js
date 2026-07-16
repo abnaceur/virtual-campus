@@ -220,6 +220,75 @@ function attendanceQuery(req) {
     timezone: String(req.query.timezone || reportTimezone())
   };
 }
+function decisionQuery(req) {
+  return {
+    from: String(req.query.from || ""),
+    to: String(req.query.to || ""),
+    timezone: String(req.query.timezone || reportTimezone()),
+    cursusId: String(req.query.cursusId || ""),
+    cursusSessionId: String(req.query.cursusSessionId || ""),
+    mapId: String(req.query.mapId || ""),
+    mapSlug: String(req.query.mapSlug || ""),
+    roomId: String(req.query.roomId || ""),
+    world: String(req.query.world || ""),
+    search: String(req.query.search || ""),
+    userUuid: String(req.query.userUuid || ""),
+    userStatus: String(req.query.userStatus || ""),
+    tag: String(req.query.tag || ""),
+    eventCategory: String(req.query.eventCategory || ""),
+    minimumHours: String(req.query.minimumHours || ""),
+    includeStaff: req.query.includeStaff === "true" ? "true" : "",
+    includeDuplicateConnections: req.query.includeDuplicateConnections === "true" ? "true" : "",
+    activeUsersOnly: req.query.activeUsersOnly === "true" ? "true" : ""
+  };
+}
+function analyticsFilterForm(filters, action = "/admin/analytics") {
+  return `<form class="filters analytics-filters" action="${h(action)}">
+    <input type="date" name="from" value="${h(filters.from)}">
+    <input type="date" name="to" value="${h(filters.to)}">
+    <input name="search" value="${h(filters.search)}" placeholder="Learner search">
+    <input name="cursusSessionId" value="${h(filters.cursusSessionId)}" placeholder="Cursus session ID">
+    <input name="mapId" value="${h(filters.mapId)}" placeholder="Map ID">
+    <input name="eventCategory" value="${h(filters.eventCategory)}" placeholder="Interaction category">
+    <input name="minimumHours" value="${h(filters.minimumHours)}" placeholder="Min hours">
+    <label class="check"><input type="checkbox" name="includeStaff" value="true"${filters.includeStaff === "true" ? " checked" : ""}> Staff</label>
+    <label class="check"><input type="checkbox" name="activeUsersOnly" value="true"${filters.activeUsersOnly === "true" ? " checked" : ""}> Active only</label>
+    <input type="hidden" name="timezone" value="${h(filters.timezone)}">
+    <button>Apply</button>
+  </form>`;
+}
+function analyticsTabs(req, filters) {
+  const tabs = [
+    ["/admin/analytics", "Executive"],
+    ["/admin/analytics/attendance", "Attendance"],
+    ["/admin/analytics/learners", "Learner risk"],
+    ["/admin/analytics/cursus-sessions", "Cursus"],
+    ["/admin/analytics/maps", "Maps"],
+    ["/admin/analytics/interactions", "Community"],
+    ["/admin/analytics/platform", "Platform"]
+  ];
+  return `<nav class="workspace-tabs">${tabs.map(([href, label]) => `<a class="${req.path === href ? "active" : ""}" href="${href}${queryString(filters)}">${h(label)}</a>`).join("")}</nav>`;
+}
+function kpiCard(label, value, context = "") {
+  return `<article class="metric-card"><span class="metric-icon" aria-hidden="true"></span><small>${h(label)}</small><strong>${h(value ?? "—")}</strong><span>${h(context)}</span></article>`;
+}
+function percent(value) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return "—";
+  return `${Math.round(Number(value) * 1000) / 10}%`;
+}
+function envelopeData(response) { return response?.data || {}; }
+function riskBadge(level) {
+  const normalized = String(level || "Insufficient data").toLowerCase().replace(/\s+/g, "-");
+  return `<span class="risk-badge ${h(normalized)}">${h(level || "Insufficient data")}</span>`;
+}
+function insightCards(items = []) {
+  return items.length ? items.map((item) => `<article class="insight-card ${h(item.severity || "info")}"><small>${h(item.type || "insight")}</small><strong>${h(item.title || "Insight")}</strong><p>${h(item.description || "")}</p></article>`).join("") : `<p class="muted">No deterministic findings for this filter.</p>`;
+}
+function miniBars(points = [], key = "connectedHours", labelKey = "date") {
+  const values = points.map((point) => Number(point[key] || 0));
+  const max = Math.max(1, ...values);
+  return `<div class="mini-chart">${points.slice(-14).map((point) => `<div class="mini-bar" title="${h(point[labelKey] || point.bucketStart || "")}: ${h(point[key] || 0)}"><span style="height:${Math.max(5, (Number(point[key] || 0) / max) * 100)}%"></span><small>${h(String(point[labelKey] || "").slice(5) || new Date(point.bucketStart || Date.now()).getHours())}</small></div>`).join("") || `<p class="muted">No chart data.</p>`}</div>`;
+}
 function fmtJson(value) {
   if (!value || (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0)) return "—";
   try {
@@ -675,7 +744,7 @@ function page(req, title, content) {
   const flash = takeFlash(req);
   const navigation = admin ? `<aside class="sidebar">
     <a href="/" class="brand"><img src="/public/1122-logo.png" alt="1122"><span>1122 Virtual Campus<small>Admin Space</small></span></a>
-    <nav>${navLink(req, "/", "Dashboard", "◫")}${navLink(req, "/admin/dashboard", "Insights", "▣")}${navLink(req, "/admin/live", "Live campus", "●")}${navLink(req, "/admin/users", "Users", "◎")}${navLink(req, "/admin/tags", "Tags", "#")}${navLink(req, "/admin/attendance", "Attendance", "◷")}${navLink(req, "/admin/interactions", "Interactions", "⇄")}${navLink(req, "/admin/reports", "Reports", "▤")}${navLink(req, "/admin/audit", "Audit", "≡")}${navLink(req, "/campus-users", "Campus users", "◎")}${navLink(req, "/admin-users", "Admin users", "♙")}${navLink(req, "/maps", "Maps", "◇")}${navLink(req, "/gateway", "1122 Gateway", "↗")}${navLink(req, "/oauth", "Intranet OAuth", "↗")}${navLink(req, "/admin/settings", "Analytics settings", "⚙")}${navLink(req, "/audit-logs", "Local audit", "⋯")}</nav>
+    <nav>${navLink(req, "/", "Dashboard", "◫")}${navLink(req, "/admin/dashboard", "Insights", "▣")}${navLink(req, "/admin/analytics", "Decision intel", "◬")}${navLink(req, "/admin/live", "Live campus", "●")}${navLink(req, "/admin/users", "Users", "◎")}${navLink(req, "/admin/tags", "Tags", "#")}${navLink(req, "/admin/attendance", "Attendance", "◷")}${navLink(req, "/admin/interactions", "Interactions", "⇄")}${navLink(req, "/admin/reports", "Reports", "▤")}${navLink(req, "/admin/audit", "Audit", "≡")}${navLink(req, "/campus-users", "Campus users", "◎")}${navLink(req, "/admin-users", "Admin users", "♙")}${navLink(req, "/maps", "Maps", "◇")}${navLink(req, "/gateway", "1122 Gateway", "↗")}${navLink(req, "/oauth", "Intranet OAuth", "↗")}${navLink(req, "/admin/settings", "Analytics settings", "⚙")}${navLink(req, "/audit-logs", "Local audit", "⋯")}</nav>
     <div class="sidebar-user"><strong>${h(admin.full_name)}</strong><small>${h(admin.role)}</small><form method="post" action="/logout">${csrf(req)}<button class="link-button">Log out</button></form></div>
   </aside>` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)} · 1122 Virtual Campus Admin</title><meta name="description" content="1122 Virtual Campus Admin"><link rel="icon" href="/public/favicon.png"><link rel="stylesheet" href="/public/admin.css"><link rel="stylesheet" href="/public/attendance.css"></head><body class="${admin ? "admin-shell" : "login-shell"}">${navigation}<main class="${admin ? "main" : "login-main"}">${admin ? `<header class="topbar"><div><p class="eyebrow">1122 ADMIN SPACE</p><h1>${h(title)}</h1></div><a class="visit" href="${h(process.env.CAMPUS_URL || "https://play.1122.localhost")}" target="_blank" rel="noreferrer">Open campus ↗</a></header>` : ""}${flash ? `<div class="flash ${h(flash.type)}">${h(flash.message)}</div>` : ""}${content}</main></body></html>`;
@@ -1069,6 +1138,168 @@ app.post("/admin/users/:userUuid/tags/:tag/delete", requireRoles("CAMPUS_ADMIN",
     flash(req, "error", campusApiMessage(error));
   }
   res.redirect(req.get("referer") || `/admin/users/${encodeURIComponent(req.params.userUuid)}`);
+});
+
+app.get("/admin/analytics", requireRoles("CAMPUS_ADMIN", "USER_MANAGER", "CONFIG_MANAGER"), async (req, res) => {
+  const filters = decisionQuery(req);
+  try {
+    const overview = envelopeData(await campusApi(`/analytics/overview${queryString(filters)}`));
+    const kpis = overview.kpis || {};
+    res.send(page(req, "Decision Intelligence", `<section class="decision-dashboard">
+      ${analyticsTabs(req, filters)}
+      ${analyticsFilterForm(filters)}
+      ${overview.dataQuality?.attendanceRateUsesAssignedRoster === false ? `<article class="data-warning"><strong>Assigned roster required</strong><span>Attendance-rate KPIs are withheld until Gateway roster sync is available. Connected-user metrics below still use campus analytics data.</span></article>` : ""}
+      <section class="attendance-metrics decision-metrics">
+        ${kpiCard("Active learners", fmtNumber(kpis.activeLearnersNow), "online now")}
+        ${kpiCard("Staff and mentors", fmtNumber(kpis.activeStaffAndMentorsNow), "online now")}
+        ${kpiCard("Unique learners", fmtNumber(kpis.uniqueLearnersToday), "selected period")}
+        ${kpiCard("Attendance rate", kpis.attendanceRateToday == null ? "Roster needed" : percent(kpis.attendanceRateToday), "assigned learners")}
+        ${kpiCard("Median hours", fmtNumber(kpis.medianConnectedHours), "per learner")}
+        ${kpiCard("Failed joins", percent(kpis.failedJoinRate), "technical quality")}
+        ${kpiCard("Interactions", fmtNumber(kpis.totalInteractions), "captured events")}
+        ${kpiCard("Peer participation", percent(kpis.peerInteractionParticipationRate), "interactors / users")}
+      </section>
+      <section class="grid two">
+        <article class="card"><h2>Attendance trend</h2>${miniBars(overview.attendanceTrend || [], "connectedHours", "date")}</article>
+        <article class="card"><h2>Engagement health</h2>${Object.entries(overview.engagementHealthDistribution || {}).map(([level, count]) => `<div class="status-row"><span>${riskBadge(level)}</span><strong>${fmtNumber(count)}</strong></div>`).join("") || `<p class="muted">No risk snapshots yet.</p>`}</article>
+      </section>
+      <section class="card"><div class="section-heading"><div><h2>Requires attention</h2><p>Rule-based findings generated from current filters.</p></div><a class="button" href="/admin/analytics/learners${queryString(filters)}">Open learner risk</a></div><div class="insight-grid">${insightCards(overview.requiresAttention || [])}</div></section>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Decision Intelligence", adminApiError(error)));
+  }
+});
+
+app.get("/admin/analytics/attendance", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  const filters = decisionQuery(req);
+  try {
+    const [trendEnvelope, matrixEnvelope, hourlyEnvelope] = await Promise.all([
+      campusApi(`/analytics/attendance/trend${queryString(filters)}`),
+      campusApi(`/analytics/attendance/matrix${queryString({ ...filters, limit: 200 })}`),
+      campusApi(`/analytics/attendance/hourly${queryString(filters)}`)
+    ]);
+    const trend = envelopeData(trendEnvelope).points || [];
+    const matrix = envelopeData(matrixEnvelope).rows || [];
+    const hourly = envelopeData(hourlyEnvelope).points || [];
+    res.send(page(req, "Attendance and Engagement", `<section class="decision-dashboard">
+      ${analyticsTabs(req, filters)}
+      ${analyticsFilterForm(filters, "/admin/analytics/attendance")}
+      <section class="grid two">
+        <article class="card"><h2>Daily connected hours</h2>${miniBars(trend, "connectedHours", "date")}</article>
+        <article class="card"><h2>Hour-of-day activity</h2>${miniBars(hourly, "uniqueUsers", "bucketStart")}</article>
+      </section>
+      <section class="card"><div class="section-heading"><div><h2>Learner attendance matrix</h2><p>Rows are learner-day aggregates. Use search and date filters to narrow the matrix.</p></div></div><div class="table-wrap"><table><thead><tr><th>Learner</th><th>Date</th><th>Hours</th><th>Sessions</th><th>Maps</th><th>State</th></tr></thead><tbody>
+        ${matrix.map((row) => `<tr><td><a href="/admin/analytics/learners/${encodeURIComponent(row.userUuid)}${queryString(filters)}">${h(row.userUuid)}</a></td><td>${h(row.date)}</td><td>${fmtNumber(row.connectedHours)}</td><td>${fmtNumber(row.sessions)}</td><td>${fmtNumber(row.mapCount)}</td><td>${badge(row.state)}</td></tr>`).join("") || `<tr><td colspan="6" class="empty">No learner-day aggregate rows yet. Run analytics backfill first.</td></tr>`}
+      </tbody></table></div></section>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Attendance and Engagement", adminApiError(error)));
+  }
+});
+
+app.get("/admin/analytics/learners", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  const filters = decisionQuery(req);
+  try {
+    const learners = envelopeData(await campusApi(`/analytics/learners${queryString({ ...filters, limit: 200 })}`)).items || [];
+    const insights = envelopeData(await campusApi(`/analytics/insights${queryString(filters)}`)).items || [];
+    res.send(page(req, "Learner Risk", `<section class="decision-dashboard">
+      ${analyticsTabs(req, filters)}
+      ${analyticsFilterForm(filters, "/admin/analytics/learners")}
+      <section class="grid two"><article class="card"><h2>Intervention signals</h2><div class="insight-grid">${insightCards(insights)}</div></article><article class="card"><h2>Risk model</h2><p class="muted">Explainable rules use inactivity, attendance target, decline, isolation, short sessions and connection instability. Scores indicate follow-up priority, not academic status.</p></article></section>
+      <section class="card"><div class="table-wrap"><table><thead><tr><th>Learner</th><th>Date</th><th>Hours</th><th>Peer count</th><th>Failed joins</th><th>Risk</th><th>Reasons</th></tr></thead><tbody>
+        ${learners.map((row) => `<tr><td><a href="/admin/analytics/learners/${encodeURIComponent(row.userUuid)}${queryString(filters)}">${h(row.userUuid)}</a></td><td>${h(row.attendanceDate)}</td><td>${fmtNumber(row.connectedHours)}</td><td>${fmtNumber(row.uniquePeerCount)}</td><td>${fmtNumber(row.failedJoinCount)}</td><td>${riskBadge(row.risk?.riskLevel)}</td><td><code>${h(Object.keys(row.risk?.riskFactors || {}).join(", ") || "—")}</code></td></tr>`).join("") || `<tr><td colspan="7" class="empty">No learner engagement rows yet.</td></tr>`}
+      </tbody></table></div></section>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Learner Risk", adminApiError(error)));
+  }
+});
+
+app.get("/admin/analytics/learners/:userUuid", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  const filters = decisionQuery(req);
+  try {
+    const profile = envelopeData(await campusApi(`/analytics/learners/${encodeURIComponent(req.params.userUuid)}${queryString(filters)}`));
+    const risk = profile.currentRisk || {};
+    res.send(page(req, `Learner · ${req.params.userUuid}`, `<section class="decision-dashboard">
+      ${analyticsTabs(req, filters)}
+      <section class="card"><div class="section-heading"><div><h2>${h(profile.user?.displayName || profile.user?.username || req.params.userUuid)}</h2><p>${h(profile.user?.email || req.params.userUuid)}</p></div>${riskBadge(risk.riskLevel)}</div><pre class="json-cell env-export">${h(fmtJson(risk.riskFactors || {}))}</pre></section>
+      <section class="grid two"><article class="card"><h2>Daily hours</h2>${miniBars(profile.dailyEngagement || [], "connectedSeconds", "attendanceDate")}</article><article class="card"><h2>Interventions</h2>${(profile.interventions || []).map((item) => `<div class="status-row"><span>${h(item.interventionType)}</span><strong>${h(item.status)}</strong></div>`).join("") || `<p class="muted">No interventions.</p>`}</article></section>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Learner profile", adminApiError(error)));
+  }
+});
+
+app.get("/admin/analytics/cursus-sessions", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  const filters = decisionQuery(req);
+  try {
+    const items = envelopeData(await campusApi(`/analytics/cursus-sessions${queryString(filters)}`)).items || [];
+    res.send(page(req, "Cursus Performance", `<section class="decision-dashboard">
+      ${analyticsTabs(req, filters)}
+      ${analyticsFilterForm(filters, "/admin/analytics/cursus-sessions")}
+      <section class="card"><div class="table-wrap"><table><thead><tr><th>Cursus session</th><th>Active learners</th><th>Hours</th><th>Hours / learner</th><th>Interactions / hour</th><th>Active now</th></tr></thead><tbody>
+        ${items.map((item) => `<tr><td><a href="/admin/analytics/cursus-sessions/${encodeURIComponent(item.cursusSessionId || "0")}${queryString(filters)}">${h(item.cursusSessionName || item.cursusSessionId || "Unassigned")}</a><small>${h(item.cursusName || "")}</small></td><td>${fmtNumber(item.uniqueAttendees)}</td><td>${fmtNumber(item.connectedHours)}</td><td>${fmtNumber(item.connectedHoursPerLearner)}</td><td>${fmtNumber(item.interactionsPerLearnerHour)}</td><td>${fmtNumber(item.activeUsersNow)}</td></tr>`).join("") || `<tr><td colspan="6" class="empty">No cursus-session data.</td></tr>`}
+      </tbody></table></div></section>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Cursus Performance", adminApiError(error)));
+  }
+});
+
+app.get("/admin/analytics/maps", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  const filters = decisionQuery(req);
+  try {
+    const items = envelopeData(await campusApi(`/analytics/maps${queryString(filters)}`)).items || [];
+    res.send(page(req, "Map Utilization", `<section class="decision-dashboard">
+      ${analyticsTabs(req, filters)}
+      ${analyticsFilterForm(filters, "/admin/analytics/maps")}
+      <section class="card"><div class="table-wrap"><table><thead><tr><th>Map</th><th>Active now</th><th>Unique users</th><th>Hours</th><th>Sessions</th><th>Interaction density</th><th>Avg stay</th></tr></thead><tbody>
+        ${items.map((item) => `<tr><td><a href="/admin/analytics/maps/${encodeURIComponent(item.campusMapId || 0)}${queryString(filters)}">${h(item.mapName || item.mapSlug || item.campusMapId || "Unassigned")}</a></td><td>${fmtNumber(item.activeUsersNow)}</td><td>${fmtNumber(item.uniqueAttendees)}</td><td>${fmtNumber(item.connectedHours)}</td><td>${fmtNumber(item.sessionCount)}</td><td>${fmtNumber(item.interactionsPerLearnerHour)}</td><td>${fmtNumber(item.averageStayHours)}</td></tr>`).join("") || `<tr><td colspan="7" class="empty">No map data.</td></tr>`}
+      </tbody></table></div></section>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Map Utilization", adminApiError(error)));
+  }
+});
+
+app.get("/admin/analytics/interactions", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  const filters = decisionQuery(req);
+  try {
+    const [health, network] = await Promise.all([
+      campusApi(`/analytics/interactions${queryString(filters)}`),
+      campusApi(`/analytics/interactions/network${queryString({ ...filters, limit: 200 })}`)
+    ]);
+    const data = envelopeData(health);
+    const graph = envelopeData(network);
+    res.send(page(req, "Community Health", `<section class="decision-dashboard">
+      ${analyticsTabs(req, filters)}
+      ${analyticsFilterForm(filters, "/admin/analytics/interactions")}
+      <section class="attendance-metrics decision-metrics">${kpiCard("Interactions", fmtNumber(data.totalInteractions), "total events")}${kpiCard("Participation", percent(data.participationRate), "interactors / users")}${kpiCard("Network nodes", fmtNumber((graph.nodes || []).length), "aggregated users")}${kpiCard("Network edges", fmtNumber((graph.edges || []).length), "peer links")}</section>
+      <section class="grid two"><article class="card"><h2>Timeline</h2>${(data.timeline || []).map((item) => `<div class="status-row"><span>${h(item.eventType)}</span><strong>${fmtNumber(item.count)}</strong></div>`).join("") || `<p class="muted">No interactions.</p>`}</article><article class="card"><h2>Network privacy</h2><p class="muted">Graph labels avoid email addresses and use aggregated edges only.</p></article></section>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Community Health", adminApiError(error)));
+  }
+});
+
+app.get("/admin/analytics/platform", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  const filters = decisionQuery(req);
+  try {
+    const [quality, coverage] = await Promise.all([
+      campusApi(`/analytics/connection-quality${queryString(filters)}`),
+      campusApi(`/analytics/staff-coverage${queryString(filters)}`)
+    ]);
+    const qualityData = envelopeData(quality);
+    const coverageData = envelopeData(coverage);
+    res.send(page(req, "Platform Quality", `<section class="decision-dashboard">
+      ${analyticsTabs(req, filters)}
+      ${analyticsFilterForm(filters, "/admin/analytics/platform")}
+      <section class="attendance-metrics decision-metrics">${kpiCard("Join success", percent(qualityData.joinSuccessRate), "successful joins")}${kpiCard("Failed joins", percent(qualityData.failedJoinRate), "threshold 20%")}${kpiCard("Expired sessions", fmtNumber(qualityData.expiredSessionCount), "heartbeat loss")}${kpiCard("Duplicate sessions", fmtNumber(qualityData.duplicateSessionCount), "same learner tabs")}</section>
+      <section class="grid two"><article class="card"><h2>Connection quality</h2>${miniBars(qualityData.points || [], "failedJoinRate", "bucketStart")}</article><article class="card"><h2>Staff coverage</h2>${miniBars(coverageData.points || [], "staffConnectedSeconds", "bucketStart")}</article></section>
+    </section>`));
+  } catch (error) {
+    res.send(page(req, "Platform Quality", adminApiError(error)));
+  }
 });
 
 app.get("/admin/attendance", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {

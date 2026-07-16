@@ -780,6 +780,7 @@ export class SocketManager {
                 user: {
                     id: user.id,
                     name: user.name,
+                    moderator: isAdmin,
                 },
                 features: {
                     livestreaming: isAdmin,

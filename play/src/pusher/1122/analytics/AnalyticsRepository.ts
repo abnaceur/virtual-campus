@@ -13,6 +13,12 @@ import type {
     UserAttendanceDayDetail,
     UserAttendanceSummary,
     CampusUserTag,
+    CampusHourlyActivityAggregate,
+    DashboardSetting,
+    LearnerDailyEngagement,
+    LearnerIntervention,
+    LearnerRiskSnapshot,
+    AssignedLearnerRosterEntry,
 } from "./AnalyticsTypes";
 
 export type CampusUserFilter = {
@@ -123,4 +129,40 @@ export interface AnalyticsRepository {
         world?: string;
         roomId?: string;
     }): Promise<CampusDashboardSummary>;
+    upsertHourlyAggregate(row: CampusHourlyActivityAggregate): Promise<void>;
+    listHourlyActivity(filter: CampusAttendanceFilter): Promise<CampusHourlyActivityAggregate[]>;
+    upsertLearnerDailyEngagement(row: LearnerDailyEngagement): Promise<void>;
+    listLearnerDailyEngagement(filter: CampusAttendanceFilter): Promise<LearnerDailyEngagement[]>;
+    saveLearnerRiskSnapshot(snapshot: LearnerRiskSnapshot): Promise<void>;
+    listLearnerRiskSnapshots(filter: {
+        userUuid?: string;
+        calculatedForDate?: string;
+        cursusSessionId?: number;
+        modelVersion?: string;
+        limit: number;
+        offset: number;
+    }): Promise<LearnerRiskSnapshot[]>;
+    getDashboardSetting(key: string): Promise<DashboardSetting | undefined>;
+    upsertDashboardSetting(setting: Omit<DashboardSetting, "updatedAt"> & { updatedAt?: Date }): Promise<void>;
+    createLearnerIntervention(intervention: LearnerIntervention): Promise<void>;
+    updateLearnerIntervention(
+        id: string,
+        patch: Partial<Omit<LearnerIntervention, "id" | "createdAt" | "createdBy">>
+    ): Promise<LearnerIntervention | undefined>;
+    listLearnerInterventions(filter: {
+        userUuid?: string;
+        cursusSessionId?: number;
+        status?: string;
+        limit: number;
+        offset: number;
+    }): Promise<LearnerIntervention[]>;
+    upsertAssignedLearners(entries: AssignedLearnerRosterEntry[]): Promise<void>;
+    listAssignedLearners(filter: {
+        cursusId?: number;
+        cursusSessionId?: number;
+        status?: string;
+        limit: number;
+        offset: number;
+    }): Promise<AssignedLearnerRosterEntry[]>;
+    countAssignedLearners(filter: { cursusId?: number; cursusSessionId?: number; status?: string }): Promise<number>;
 }

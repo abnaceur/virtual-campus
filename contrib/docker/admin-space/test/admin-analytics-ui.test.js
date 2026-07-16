@@ -55,6 +55,63 @@ test("analytics dashboard page renders values from the campus admin API", async 
         activityTimeline: []
       }), { status: 200, headers: { "content-type": "application/json" } });
     }
+    if (String(url).includes("/api/1122/admin/analytics/overview")) {
+      return new Response(JSON.stringify({
+        filters: {},
+        period: { timezone: "Asia/Dubai" },
+        generatedAt: new Date().toISOString(),
+        dataFreshness: { liveDataAt: new Date().toISOString() },
+        data: {
+          kpis: {
+            activeLearnersNow: 11,
+            activeStaffAndMentorsNow: 2,
+            uniqueLearnersToday: 35,
+            attendanceRateToday: null,
+            medianConnectedHours: 2.4,
+            failedJoinRate: 0.08,
+            totalInteractions: 91,
+            peerInteractionParticipationRate: 0.62
+          },
+          attendanceTrend: [{ date: "2026-07-10", connectedHours: 42 }],
+          engagementHealthDistribution: { Healthy: 12, Watch: 4, "At risk": 2, Critical: 1 },
+          requiresAttention: [{ type: "learner_risk", severity: "warning", title: "2 learners are at risk", description: "Follow up today." }],
+          dataQuality: { assignedLearnerRosterAvailable: false, attendanceRateUsesAssignedRoster: false }
+        }
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/analytics/attendance/trend")) {
+      return new Response(JSON.stringify({ data: { points: [{ date: "2026-07-10", connectedHours: 42 }] } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/analytics/attendance/matrix")) {
+      return new Response(JSON.stringify({ data: { rows: [{ userUuid: "u-1", date: "2026-07-10", connectedHours: 2, sessions: 1, mapCount: 1, state: "target_reached" }] } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/analytics/attendance/hourly")) {
+      return new Response(JSON.stringify({ data: { points: [{ bucketStart: "2026-07-10T08:00:00.000Z", uniqueUsers: 9, connectedHours: 4 }] } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/analytics/learners")) {
+      return new Response(JSON.stringify({ data: { items: [{ userUuid: "u-1", attendanceDate: "2026-07-10", connectedHours: 2, uniquePeerCount: 3, failedJoinCount: 0, risk: { riskLevel: "Watch", riskFactors: { lowAttendance: 25 } } }] } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/analytics/insights")) {
+      return new Response(JSON.stringify({ data: { items: [{ type: "learner_risk", severity: "warning", title: "2 learners are at risk", description: "Follow up today." }] } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/analytics/cursus-sessions")) {
+      return new Response(JSON.stringify({ data: { items: [{ cursusSessionId: 10, cursusSessionName: "Core July", uniqueAttendees: 35, connectedHours: 81, connectedHoursPerLearner: 2.3, interactionsPerLearnerHour: 1.1, activeUsersNow: 11 }] } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/analytics/maps")) {
+      return new Response(JSON.stringify({ data: { items: [{ campusMapId: 1, mapName: "Main map", activeUsersNow: 8, uniqueAttendees: 30, connectedHours: 70, sessionCount: 44, interactionsPerLearnerHour: 1.4, averageStayHours: 1.6 }] } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/analytics/interactions/network")) {
+      return new Response(JSON.stringify({ data: { nodes: [{ id: "u-1", degree: 1 }], edges: [{ source: "u-1", target: "u-2", weight: 3 }] } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/analytics/interactions")) {
+      return new Response(JSON.stringify({ data: { totalInteractions: 91, participationRate: 0.62, timeline: [{ eventType: "group_join", count: 7 }] } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/analytics/connection-quality")) {
+      return new Response(JSON.stringify({ data: { joinSuccessRate: 0.96, failedJoinRate: 0.04, expiredSessionCount: 1, duplicateSessionCount: 2, points: [{ bucketStart: "2026-07-10T08:00:00.000Z", failedJoinRate: 0.04 }] } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (String(url).includes("/api/1122/admin/analytics/staff-coverage")) {
+      return new Response(JSON.stringify({ data: { points: [{ bucketStart: "2026-07-10T08:00:00.000Z", staffConnectedSeconds: 3600 }] } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
     if (String(url).includes("/api/1122/admin/attendance/users") && !String(url).includes("/calendar") && !String(url).includes("/days/")) {
       return new Response(JSON.stringify({
         total: 1,
@@ -279,6 +336,26 @@ test("analytics dashboard page renders values from the campus admin API", async 
       assert.match(attendanceHtml, /class="summary-grid attendance-metrics overview-metrics"/);
       assert.match(attendanceHtml, /Users online now/);
       assert.match(attendanceHtml, /Timezone: Asia\/Dubai/);
+
+      const decisionPage = await fetch(`${base}/admin/analytics?timezone=Asia%2FDubai`, { headers: { cookie } });
+      const decisionHtml = await decisionPage.text();
+      assert.match(decisionHtml, /Decision Intelligence/);
+      assert.match(decisionHtml, /Assigned roster required/);
+      assert.match(decisionHtml, /Roster needed/);
+      assert.match(decisionHtml, /2 learners are at risk/);
+      assert.match(decisionHtml, /workspace-tabs/);
+      assert.doesNotMatch(decisionHtml, /admin-api-test-token/);
+      assert.doesNotMatch(decisionHtml, /http:\/\/play:3000/);
+
+      const learnerRiskPage = await fetch(`${base}/admin/analytics/learners?timezone=Asia%2FDubai`, { headers: { cookie } });
+      const learnerRiskHtml = await learnerRiskPage.text();
+      assert.match(learnerRiskHtml, /Learner Risk/);
+      assert.match(learnerRiskHtml, /Explainable rules/);
+
+      const platformPage = await fetch(`${base}/admin/analytics/platform?timezone=Asia%2FDubai`, { headers: { cookie } });
+      const platformHtml = await platformPage.text();
+      assert.match(platformHtml, /Platform Quality/);
+      assert.match(platformHtml, /Join success/);
 
       const attendanceCalendarPage = await fetch(`${base}/admin/attendance/users/u-1?month=2026-07&timezone=Asia%2FDubai&date=2026-07-04`, { headers: { cookie } });
       const attendanceCalendarHtml = await attendanceCalendarPage.text();

@@ -132,7 +132,7 @@ export class PlayerVariablesManager {
         let enabled = false;
         try {
             enabled = Boolean(JSON.parse(serializedValue));
-        } catch (_error) {
+        } catch {
             enabled = serializedValue === "true";
         }
 

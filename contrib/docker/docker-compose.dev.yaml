@@ -3,6 +3,28 @@ name: 1122-virtual-campus-dev
 x-repo-mount: &repo_mount
   - ../../:/usr/src/app
 
+x-jitsi-restart-policy: &jitsi_restart_policy
+  init: true
+  restart: unless-stopped
+
+x-jitsi-domains-environment: &jitsi_domains_environment
+  XMPP_SERVER: prosody
+  XMPP_DOMAIN: meet.1122.localhost
+  XMPP_AUTH_DOMAIN: auth.meet.1122.localhost
+  XMPP_GUEST_DOMAIN: guest.meet.1122.localhost
+  XMPP_MUC_DOMAIN: muc.meet.1122.localhost
+  XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.localhost
+
+x-jitsi-auth-environment: &jitsi_auth_environment
+  ENABLE_AUTH: ${JITSI_ENABLE_AUTH:-1}
+  AUTH_TYPE: ${JITSI_AUTH_TYPE:-jwt}
+  ENABLE_GUESTS: ${JITSI_ENABLE_GUESTS:-0}
+  JWT_APP_ID: ${JITSI_ISS:-1122-virtual-campus}
+  JWT_APP_SECRET: ${SECRET_JITSI_KEY:?SECRET_JITSI_KEY is required}
+  JWT_ACCEPTED_ISSUERS: ${JWT_ACCEPTED_ISSUERS:-1122-virtual-campus}
+  JWT_ACCEPTED_AUDIENCES: ${JWT_ACCEPTED_AUDIENCES:-jitsi}
+  JWT_ALLOW_EMPTY: ${JWT_ALLOW_EMPTY:-0}
+
 services:
   reverse-proxy:
     image: traefik:v3.6.1
@@ -138,7 +160,7 @@ services:
       DEBUG_COLORS: "true"
       DEBUG_ERROR_MESSAGES: "true"
       JITSI_URL: ${JITSI_URL:-meet.1122.localhost}
-      JITSI_PRIVATE_MODE: ${JITSI_PRIVATE_MODE:-false}
+      JITSI_PRIVATE_MODE: ${JITSI_PRIVATE_MODE:-true}
       ENABLE_MAP_EDITOR: ${ENABLE_MAP_EDITOR:-true}
       ENABLE_CHAT: ${ENABLE_CHAT:-true}
       ENABLE_CHAT_UPLOAD: ${ENABLE_CHAT_UPLOAD:-true}
@@ -268,7 +290,8 @@ services:
       ENABLE_MAP_EDITOR: ${ENABLE_MAP_EDITOR:-true}
       ALLOW_ARTILLERY: "true"
       JITSI_URL: ${JITSI_URL:-meet.1122.localhost}
-      JITSI_PRIVATE_MODE: ${JITSI_PRIVATE_MODE:-false}
+      JITSI_ISS: ${JITSI_ISS:-1122-virtual-campus}
+      SECRET_JITSI_KEY: ${SECRET_JITSI_KEY:?SECRET_JITSI_KEY is required}
       MAX_PER_GROUP: ${MAX_PER_GROUP:-4}
       REDIS_HOST: redis
       NODE_ENV: development
@@ -395,26 +418,21 @@ services:
       - traefik.http.services.icon.loadbalancer.server.port=8080
 
   jitsi-web:
-    image: ${JITSI_IMAGE_REPO:-jitsi}/web:${JITSI_IMAGE_VERSION:-stable-10978}
+    image: ${JITSI_IMAGE_REPO:-ghcr.io/jitsi}/web:${JITSI_IMAGE_VERSION:-stable-10978}
+    <<: *jitsi_restart_policy
     depends_on:
-      - jvb
+      jvb:
+        condition: service_healthy
     environment:
-      PUBLIC_URL: ${PUBLIC_URL_SCHEME:-https}://meet.1122.localhost
+      <<: [*jitsi_auth_environment, *jitsi_domains_environment]
+      PUBLIC_URL: ${JITSI_PUBLIC_URL:-https://meet.1122.localhost}
       DISABLE_HTTPS: "1"
       ENABLE_HTTP_REDIRECT: "0"
-      ENABLE_AUTH: "0"
-      AUTH_TYPE: anonymous
-      ENABLE_GUESTS: "1"
       ENABLE_XMPP_WEBSOCKET: "1"
       ENABLE_COLIBRI_WEBSOCKET: "1"
       ENABLE_WELCOME_PAGE: "0"
-      XMPP_SERVER: prosody
       XMPP_BOSH_URL_BASE: http://prosody:5280
-      XMPP_DOMAIN: meet.1122.localhost
-      XMPP_AUTH_DOMAIN: auth.meet.1122.localhost
-      XMPP_GUEST_DOMAIN: guest.meet.1122.localhost
-      XMPP_MUC_DOMAIN: muc.meet.1122.localhost
-      TZ: ${TZ:-UTC}
+      TZ: ${TZ:-Asia/Dubai}
     volumes:
       - jitsi-web-config:/config
       - jitsi-web-storage:/storage
@@ -427,25 +445,24 @@ services:
       - traefik.http.routers.meet.tls=true
       - traefik.http.routers.meet.service=meet
       - traefik.http.services.meet.loadbalancer.server.port=80
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/config.js >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
 
   prosody:
-    image: ${JITSI_IMAGE_REPO:-jitsi}/prosody:${JITSI_IMAGE_VERSION:-stable-10978}
+    image: ${JITSI_IMAGE_REPO:-ghcr.io/jitsi}/prosody:${JITSI_IMAGE_VERSION:-stable-10978}
+    <<: *jitsi_restart_policy
     environment:
-      PUBLIC_URL: ${PUBLIC_URL_SCHEME:-https}://meet.1122.localhost
-      ENABLE_AUTH: "0"
-      AUTH_TYPE: anonymous
-      ENABLE_GUESTS: "1"
+      <<: [*jitsi_auth_environment, *jitsi_domains_environment]
+      PUBLIC_URL: ${JITSI_PUBLIC_URL:-https://meet.1122.localhost}
       ENABLE_XMPP_WEBSOCKET: "1"
-      JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD:-dev-jicofo-password}
+      JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD:?JICOFO_AUTH_PASSWORD is required}
       JVB_AUTH_USER: jvb
-      JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:-dev-jvb-password}
-      XMPP_SERVER: prosody
-      XMPP_DOMAIN: meet.1122.localhost
-      XMPP_AUTH_DOMAIN: auth.meet.1122.localhost
-      XMPP_GUEST_DOMAIN: guest.meet.1122.localhost
-      XMPP_MUC_DOMAIN: muc.meet.1122.localhost
-      XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.localhost
-      TZ: ${TZ:-UTC}
+      JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:?JVB_AUTH_PASSWORD is required}
+      TZ: ${TZ:-Asia/Dubai}
     expose:
       - "5222"
       - "5269"
@@ -455,43 +472,55 @@ services:
       - jitsi-prosody-config:/config
       - jitsi-prosody-plugins:/prosody-plugins-custom
       - jitsi-prosody-data:/var/lib/prosody
+    healthcheck:
+      test: ["CMD-SHELL", "bash -lc '</dev/tcp/127.0.0.1/5222'"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
 
   jicofo:
-    image: ${JITSI_IMAGE_REPO:-jitsi}/jicofo:${JITSI_IMAGE_VERSION:-stable-10978}
+    image: ${JITSI_IMAGE_REPO:-ghcr.io/jitsi}/jicofo:${JITSI_IMAGE_VERSION:-stable-10978}
+    <<: *jitsi_restart_policy
     depends_on:
-      - prosody
+      prosody:
+        condition: service_healthy
     environment:
-      ENABLE_AUTH: "0"
-      AUTH_TYPE: anonymous
+      <<: [*jitsi_auth_environment, *jitsi_domains_environment]
       ENABLE_AUTO_OWNER: "1"
-      JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD:-dev-jicofo-password}
+      JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD:?JICOFO_AUTH_PASSWORD is required}
       JVB_BREWERY_MUC: jvbbrewery
       JVB_XMPP_SERVER: prosody
       JVB_XMPP_AUTH_DOMAIN: auth.meet.1122.localhost
       JVB_XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.localhost
-      XMPP_SERVER: prosody
-      XMPP_DOMAIN: meet.1122.localhost
-      XMPP_AUTH_DOMAIN: auth.meet.1122.localhost
-      XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.localhost
-      XMPP_MUC_DOMAIN: muc.meet.1122.localhost
-      TZ: ${TZ:-UTC}
+      TZ: ${TZ:-Asia/Dubai}
     volumes:
       - jitsi-jicofo-config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8888/metrics >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
 
   jvb:
-    image: ${JITSI_IMAGE_REPO:-jitsi}/jvb:${JITSI_IMAGE_VERSION:-stable-10978}
+    image: ${JITSI_IMAGE_REPO:-ghcr.io/jitsi}/jvb:${JITSI_IMAGE_VERSION:-stable-10978}
+    <<: *jitsi_restart_policy
     depends_on:
-      - prosody
+      prosody:
+        condition: service_healthy
     ports:
-      - "10000:10000/udp"
+      - "${JVB_PORT:-10000}:${JVB_PORT:-10000}/udp"
     environment:
-      PUBLIC_URL: ${PUBLIC_URL_SCHEME:-https}://meet.1122.localhost
+      PUBLIC_URL: ${JITSI_PUBLIC_URL:-https://meet.1122.localhost}
       ENABLE_COLIBRI_WEBSOCKET: "1"
       JVB_AUTH_USER: jvb
-      JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:-dev-jvb-password}
+      JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:?JVB_AUTH_PASSWORD is required}
       JVB_BREWERY_MUC: jvbbrewery
-      JVB_PORT: "10000"
+      JVB_PORT: ${JVB_PORT:-10000}
       JVB_ADVERTISE_IPS: ${JVB_ADVERTISE_IPS:-127.0.0.1}
+      JVB_DISABLE_STUN: ${JVB_DISABLE_STUN:-1}
+      JVB_STUN_SERVERS: ${JVB_STUN_SERVERS:-}
       JVB_WS_DOMAIN: meet.1122.localhost
       JVB_WS_SERVER_ID: jvb
       JVB_XMPP_SERVER: prosody
@@ -500,9 +529,15 @@ services:
       XMPP_SERVER: prosody
       XMPP_AUTH_DOMAIN: auth.meet.1122.localhost
       XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.localhost
-      TZ: ${TZ:-UTC}
+      TZ: ${TZ:-Asia/Dubai}
     volumes:
       - jitsi-jvb-config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/about/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
 
 volumes:
   admin-data:

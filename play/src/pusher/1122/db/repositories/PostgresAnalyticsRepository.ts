@@ -17,6 +17,12 @@ import type {
     UserAttendanceDayDetail,
     UserAttendanceSummary,
     CampusUserTag,
+    CampusHourlyActivityAggregate,
+    DashboardSetting,
+    LearnerDailyEngagement,
+    LearnerIntervention,
+    LearnerRiskSnapshot,
+    AssignedLearnerRosterEntry,
 } from "../../analytics/AnalyticsTypes";
 import type {
     AnalyticsRepository,
@@ -1647,6 +1653,385 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         return memory.getDashboardSummary(filter);
     }
 
+    public async upsertHourlyAggregate(row: CampusHourlyActivityAggregate): Promise<void> {
+        await this.pool.query(
+            `INSERT INTO vc_analytics_hourly
+                (bucket_start, timezone, campus_map_id, map_slug, cursus_id, cursus_session_id, tag_slug,
+                 unique_users, peak_concurrent_users, connected_seconds, session_count, successful_join_count,
+                 failed_join_count, expired_session_count, duplicate_session_count, interaction_count,
+                 unique_interactors, staff_connected_seconds, updated_at)
+             VALUES ($1,$2,COALESCE($3,-1),$4,$5,COALESCE($6,-1),COALESCE($7,''),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now())
+             ON CONFLICT (bucket_start, timezone, campus_map_id, cursus_session_id, tag_slug) DO UPDATE SET
+                map_slug = EXCLUDED.map_slug,
+                cursus_id = EXCLUDED.cursus_id,
+                unique_users = EXCLUDED.unique_users,
+                peak_concurrent_users = EXCLUDED.peak_concurrent_users,
+                connected_seconds = EXCLUDED.connected_seconds,
+                session_count = EXCLUDED.session_count,
+                successful_join_count = EXCLUDED.successful_join_count,
+                failed_join_count = EXCLUDED.failed_join_count,
+                expired_session_count = EXCLUDED.expired_session_count,
+                duplicate_session_count = EXCLUDED.duplicate_session_count,
+                interaction_count = EXCLUDED.interaction_count,
+                unique_interactors = EXCLUDED.unique_interactors,
+                staff_connected_seconds = EXCLUDED.staff_connected_seconds,
+                updated_at = now()`,
+            [
+                row.bucketStart,
+                row.timezone,
+                row.campusMapId,
+                row.mapSlug,
+                row.cursusId,
+                row.cursusSessionId,
+                row.tagSlug,
+                row.uniqueUsers,
+                row.peakConcurrentUsers,
+                row.connectedSeconds,
+                row.sessionCount,
+                row.successfulJoinCount,
+                row.failedJoinCount,
+                row.expiredSessionCount,
+                row.duplicateSessionCount,
+                row.interactionCount,
+                row.uniqueInteractors,
+                row.staffConnectedSeconds,
+            ]
+        );
+    }
+
+    public async listHourlyActivity(filter: CampusAttendanceFilter): Promise<CampusHourlyActivityAggregate[]> {
+        const result = await this.pool.query(
+            `SELECT *
+             FROM vc_analytics_hourly
+             WHERE ($1::timestamptz IS NULL OR bucket_start >= $1)
+               AND ($2::timestamptz IS NULL OR bucket_start <= $2)
+               AND ($3::text IS NULL OR timezone = $3)
+               AND ($4::bigint IS NULL OR campus_map_id = $4)
+               AND ($5::text IS NULL OR map_slug = $5)
+               AND ($6::bigint IS NULL OR cursus_id = $6)
+               AND ($7::bigint IS NULL OR cursus_session_id = $7)
+             ORDER BY bucket_start ASC
+             LIMIT $8 OFFSET $9`,
+            [
+                filter.from,
+                filter.to,
+                filter.timezone,
+                filter.campusMapId,
+                filter.mapSlug,
+                filter.cursusId,
+                filter.cursusSessionId,
+                filter.limit,
+                filter.offset,
+            ]
+        );
+        return result.rows.map(rowToHourlyAggregate);
+    }
+
+    public async upsertLearnerDailyEngagement(row: LearnerDailyEngagement): Promise<void> {
+        await this.pool.query(
+            `INSERT INTO vc_learner_engagement_daily
+                (attendance_date, timezone, user_uuid, cursus_id, cursus_session_id, connected_seconds,
+                 active_session_count, successful_join_count, failed_join_count, duplicate_session_count,
+                 interaction_count, unique_peer_count, staff_interaction_count, map_count, first_connected_at,
+                 last_disconnected_at, longest_session_seconds, attendance_target_met, calculated_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,COALESCE($19, now()))
+             ON CONFLICT (attendance_date, timezone, user_uuid) DO UPDATE SET
+                cursus_id = EXCLUDED.cursus_id,
+                cursus_session_id = EXCLUDED.cursus_session_id,
+                connected_seconds = EXCLUDED.connected_seconds,
+                active_session_count = EXCLUDED.active_session_count,
+                successful_join_count = EXCLUDED.successful_join_count,
+                failed_join_count = EXCLUDED.failed_join_count,
+                duplicate_session_count = EXCLUDED.duplicate_session_count,
+                interaction_count = EXCLUDED.interaction_count,
+                unique_peer_count = EXCLUDED.unique_peer_count,
+                staff_interaction_count = EXCLUDED.staff_interaction_count,
+                map_count = EXCLUDED.map_count,
+                first_connected_at = EXCLUDED.first_connected_at,
+                last_disconnected_at = EXCLUDED.last_disconnected_at,
+                longest_session_seconds = EXCLUDED.longest_session_seconds,
+                attendance_target_met = EXCLUDED.attendance_target_met,
+                calculated_at = EXCLUDED.calculated_at`,
+            [
+                row.attendanceDate,
+                row.timezone,
+                row.userUuid,
+                row.cursusId,
+                row.cursusSessionId,
+                row.connectedSeconds,
+                row.activeSessionCount,
+                row.successfulJoinCount,
+                row.failedJoinCount,
+                row.duplicateSessionCount,
+                row.interactionCount,
+                row.uniquePeerCount,
+                row.staffInteractionCount,
+                row.mapCount,
+                row.firstConnectedAt,
+                row.lastDisconnectedAt,
+                row.longestSessionSeconds,
+                row.attendanceTargetMet,
+                row.calculatedAt,
+            ]
+        );
+    }
+
+    public async listLearnerDailyEngagement(filter: CampusAttendanceFilter): Promise<LearnerDailyEngagement[]> {
+        const result = await this.pool.query(
+            `SELECT *
+             FROM vc_learner_engagement_daily
+             WHERE ($1::date IS NULL OR attendance_date >= $1)
+               AND ($2::date IS NULL OR attendance_date <= $2)
+               AND ($3::text IS NULL OR timezone = $3)
+               AND ($4::text IS NULL OR user_uuid = $4)
+               AND ($5::bigint IS NULL OR cursus_id = $5)
+               AND ($6::bigint IS NULL OR cursus_session_id = $6)
+             ORDER BY attendance_date DESC, user_uuid ASC
+             LIMIT $7 OFFSET $8`,
+            [
+                filter.from?.toISOString().slice(0, 10),
+                filter.to?.toISOString().slice(0, 10),
+                filter.timezone,
+                filter.userUuid,
+                filter.cursusId,
+                filter.cursusSessionId,
+                filter.limit,
+                filter.offset,
+            ]
+        );
+        return result.rows.map(rowToLearnerDailyEngagement);
+    }
+
+    public async saveLearnerRiskSnapshot(snapshot: LearnerRiskSnapshot): Promise<void> {
+        await this.pool.query(
+            `INSERT INTO vc_learner_risk_snapshots
+                (id, calculated_for_date, timezone, user_uuid, cursus_session_id, risk_score, risk_level,
+                 risk_factors, metrics, model_version, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11, now()))
+             ON CONFLICT (calculated_for_date, timezone, user_uuid, cursus_session_id, model_version) DO UPDATE SET
+                risk_score = EXCLUDED.risk_score,
+                risk_level = EXCLUDED.risk_level,
+                risk_factors = EXCLUDED.risk_factors,
+                metrics = EXCLUDED.metrics`,
+            [
+                snapshot.id,
+                snapshot.calculatedForDate,
+                snapshot.timezone,
+                snapshot.userUuid,
+                snapshot.cursusSessionId ?? -1,
+                snapshot.riskScore,
+                snapshot.riskLevel,
+                snapshot.riskFactors,
+                snapshot.metrics,
+                snapshot.modelVersion,
+                snapshot.createdAt,
+            ]
+        );
+    }
+
+    public async listLearnerRiskSnapshots(filter: {
+        userUuid?: string;
+        calculatedForDate?: string;
+        cursusSessionId?: number;
+        modelVersion?: string;
+        limit: number;
+        offset: number;
+    }): Promise<LearnerRiskSnapshot[]> {
+        const result = await this.pool.query(
+            `SELECT *
+             FROM vc_learner_risk_snapshots
+             WHERE ($1::text IS NULL OR user_uuid = $1)
+               AND ($2::date IS NULL OR calculated_for_date = $2)
+               AND ($3::bigint IS NULL OR cursus_session_id = $3)
+               AND ($4::text IS NULL OR model_version = $4)
+             ORDER BY calculated_for_date DESC, user_uuid ASC
+             LIMIT $5 OFFSET $6`,
+            [
+                filter.userUuid,
+                filter.calculatedForDate,
+                filter.cursusSessionId,
+                filter.modelVersion,
+                filter.limit,
+                filter.offset,
+            ]
+        );
+        return result.rows.map(rowToLearnerRiskSnapshot);
+    }
+
+    public async getDashboardSetting(key: string): Promise<DashboardSetting | undefined> {
+        const result = await this.pool.query("SELECT * FROM vc_dashboard_settings WHERE setting_key = $1", [key]);
+        return result.rows[0] ? rowToDashboardSetting(result.rows[0]) : undefined;
+    }
+
+    public async upsertDashboardSetting(
+        setting: Omit<DashboardSetting, "updatedAt"> & { updatedAt?: Date }
+    ): Promise<void> {
+        await this.pool.query(
+            `INSERT INTO vc_dashboard_settings (setting_key, setting_value, updated_by, updated_at)
+             VALUES ($1,$2,$3,COALESCE($4, now()))
+             ON CONFLICT (setting_key) DO UPDATE SET
+                setting_value = EXCLUDED.setting_value,
+                updated_by = EXCLUDED.updated_by,
+                updated_at = EXCLUDED.updated_at`,
+            [setting.key, setting.value, setting.updatedBy, setting.updatedAt]
+        );
+    }
+
+    public async createLearnerIntervention(intervention: LearnerIntervention): Promise<void> {
+        await this.pool.query(
+            `INSERT INTO vc_learner_interventions
+                (id, user_uuid, cursus_session_id, risk_snapshot, intervention_type, status, priority, note,
+                 assigned_admin_uuid, due_at, resolved_at, resolution_note, created_by, created_at, updated_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+            [
+                intervention.id,
+                intervention.userUuid,
+                intervention.cursusSessionId,
+                intervention.riskSnapshot,
+                intervention.interventionType,
+                intervention.status,
+                intervention.priority,
+                intervention.note,
+                intervention.assignedAdminUuid,
+                intervention.dueAt,
+                intervention.resolvedAt,
+                intervention.resolutionNote,
+                intervention.createdBy,
+                intervention.createdAt,
+                intervention.updatedAt,
+            ]
+        );
+    }
+
+    public async updateLearnerIntervention(
+        id: string,
+        patch: Partial<Omit<LearnerIntervention, "id" | "createdAt" | "createdBy">>
+    ): Promise<LearnerIntervention | undefined> {
+        const existing = await this.pool.query("SELECT * FROM vc_learner_interventions WHERE id = $1", [id]);
+        if (!existing.rows[0]) {
+            return undefined;
+        }
+        const current = rowToLearnerIntervention(existing.rows[0]);
+        const updated = { ...current, ...patch, updatedAt: patch.updatedAt ?? new Date() };
+        await this.pool.query(
+            `UPDATE vc_learner_interventions
+             SET cursus_session_id = $2,
+                 risk_snapshot = $3,
+                 intervention_type = $4,
+                 status = $5,
+                 priority = $6,
+                 note = $7,
+                 assigned_admin_uuid = $8,
+                 due_at = $9,
+                 resolved_at = $10,
+                 resolution_note = $11,
+                 updated_at = $12
+             WHERE id = $1`,
+            [
+                id,
+                updated.cursusSessionId,
+                updated.riskSnapshot,
+                updated.interventionType,
+                updated.status,
+                updated.priority,
+                updated.note,
+                updated.assignedAdminUuid,
+                updated.dueAt,
+                updated.resolvedAt,
+                updated.resolutionNote,
+                updated.updatedAt,
+            ]
+        );
+        return updated;
+    }
+
+    public async listLearnerInterventions(filter: {
+        userUuid?: string;
+        cursusSessionId?: number;
+        status?: string;
+        limit: number;
+        offset: number;
+    }): Promise<LearnerIntervention[]> {
+        const result = await this.pool.query(
+            `SELECT *
+             FROM vc_learner_interventions
+             WHERE ($1::text IS NULL OR user_uuid = $1)
+               AND ($2::bigint IS NULL OR cursus_session_id = $2)
+               AND ($3::text IS NULL OR status = $3)
+             ORDER BY updated_at DESC
+             LIMIT $4 OFFSET $5`,
+            [filter.userUuid, filter.cursusSessionId, filter.status, filter.limit, filter.offset]
+        );
+        return result.rows.map(rowToLearnerIntervention);
+    }
+
+    public async upsertAssignedLearners(entries: AssignedLearnerRosterEntry[]): Promise<void> {
+        for (const entry of entries) {
+            await this.pool.query(
+                `INSERT INTO vc_assigned_learners
+                    (user_uuid, username, email, display_name, cursus_id, cursus_session_id, source, status, assigned_at, synced_at)
+                 VALUES ($1,$2,$3,$4,$5,COALESCE($6,-1),$7,$8,$9,COALESCE($10, now()))
+                 ON CONFLICT (user_uuid, cursus_session_id) DO UPDATE SET
+                    username = EXCLUDED.username,
+                    email = EXCLUDED.email,
+                    display_name = EXCLUDED.display_name,
+                    cursus_id = EXCLUDED.cursus_id,
+                    source = EXCLUDED.source,
+                    status = EXCLUDED.status,
+                    assigned_at = EXCLUDED.assigned_at,
+                    synced_at = EXCLUDED.synced_at`,
+                [
+                    entry.userUuid,
+                    entry.username,
+                    entry.email,
+                    entry.displayName,
+                    entry.cursusId,
+                    entry.cursusSessionId,
+                    entry.source,
+                    entry.status,
+                    entry.assignedAt,
+                    entry.syncedAt,
+                ]
+            );
+        }
+    }
+
+    public async listAssignedLearners(filter: {
+        cursusId?: number;
+        cursusSessionId?: number;
+        status?: string;
+        limit: number;
+        offset: number;
+    }): Promise<AssignedLearnerRosterEntry[]> {
+        const result = await this.pool.query(
+            `SELECT *
+             FROM vc_assigned_learners
+             WHERE ($1::bigint IS NULL OR cursus_id = $1)
+               AND ($2::bigint IS NULL OR cursus_session_id = $2)
+               AND ($3::text IS NULL OR status = $3)
+             ORDER BY COALESCE(display_name, username, user_uuid) ASC
+             LIMIT $4 OFFSET $5`,
+            [filter.cursusId, filter.cursusSessionId, filter.status, filter.limit, filter.offset]
+        );
+        return result.rows.map(rowToAssignedLearner);
+    }
+
+    public async countAssignedLearners(filter: {
+        cursusId?: number;
+        cursusSessionId?: number;
+        status?: string;
+    }): Promise<number> {
+        const result = await this.pool.query(
+            `SELECT count(*)::int AS count
+             FROM vc_assigned_learners
+             WHERE ($1::bigint IS NULL OR cursus_id = $1)
+               AND ($2::bigint IS NULL OR cursus_session_id = $2)
+               AND ($3::text IS NULL OR status = $3)`,
+            [filter.cursusId, filter.cursusSessionId, filter.status]
+        );
+        return Number(result.rows[0]?.count ?? 0);
+    }
+
     private async updateDailyRollup(row: Record<string, unknown>): Promise<void> {
         await this.pool.query(
             `INSERT INTO vc_attendance_daily
@@ -1817,6 +2202,124 @@ function rowToInteraction(row: RowRecord): CampusInteractionEvent {
                 : { x: row.position_x as number, y: row.position_y as number },
         metadata: row.metadata_json as Record<string, unknown> | undefined,
         occurredAt: row.occurred_at as Date,
+    };
+}
+
+function rowToHourlyAggregate(row: RowRecord): CampusHourlyActivityAggregate {
+    return {
+        bucketStart: row.bucket_start as Date,
+        timezone: row.timezone as string,
+        campusMapId: normalizeSentinelId(row.campus_map_id),
+        mapSlug: row.map_slug as string | undefined,
+        cursusId: row.cursus_id as number | undefined,
+        cursusSessionId: normalizeSentinelId(row.cursus_session_id),
+        tagSlug: row.tag_slug ? (row.tag_slug as string) : undefined,
+        uniqueUsers: Number(row.unique_users ?? 0),
+        peakConcurrentUsers: Number(row.peak_concurrent_users ?? 0),
+        connectedSeconds: Number(row.connected_seconds ?? 0),
+        sessionCount: Number(row.session_count ?? 0),
+        successfulJoinCount: Number(row.successful_join_count ?? 0),
+        failedJoinCount: Number(row.failed_join_count ?? 0),
+        expiredSessionCount: Number(row.expired_session_count ?? 0),
+        duplicateSessionCount: Number(row.duplicate_session_count ?? 0),
+        interactionCount: Number(row.interaction_count ?? 0),
+        uniqueInteractors: Number(row.unique_interactors ?? 0),
+        staffConnectedSeconds: Number(row.staff_connected_seconds ?? 0),
+    };
+}
+
+function rowToLearnerDailyEngagement(row: RowRecord): LearnerDailyEngagement {
+    return {
+        attendanceDate:
+            row.attendance_date instanceof Date
+                ? row.attendance_date.toISOString().slice(0, 10)
+                : (row.attendance_date as string),
+        timezone: row.timezone as string,
+        userUuid: row.user_uuid as string,
+        cursusId: row.cursus_id as number | undefined,
+        cursusSessionId: row.cursus_session_id as number | undefined,
+        connectedSeconds: Number(row.connected_seconds ?? 0),
+        activeSessionCount: Number(row.active_session_count ?? 0),
+        successfulJoinCount: Number(row.successful_join_count ?? 0),
+        failedJoinCount: Number(row.failed_join_count ?? 0),
+        duplicateSessionCount: Number(row.duplicate_session_count ?? 0),
+        interactionCount: Number(row.interaction_count ?? 0),
+        uniquePeerCount: Number(row.unique_peer_count ?? 0),
+        staffInteractionCount: Number(row.staff_interaction_count ?? 0),
+        mapCount: Number(row.map_count ?? 0),
+        firstConnectedAt: row.first_connected_at as Date | undefined,
+        lastDisconnectedAt: row.last_disconnected_at as Date | undefined,
+        longestSessionSeconds: Number(row.longest_session_seconds ?? 0),
+        attendanceTargetMet: row.attendance_target_met as boolean,
+        calculatedAt: row.calculated_at as Date | undefined,
+    };
+}
+
+function rowToLearnerRiskSnapshot(row: RowRecord): LearnerRiskSnapshot {
+    return {
+        id: row.id as string,
+        calculatedForDate:
+            row.calculated_for_date instanceof Date
+                ? row.calculated_for_date.toISOString().slice(0, 10)
+                : (row.calculated_for_date as string),
+        timezone: row.timezone as string,
+        userUuid: row.user_uuid as string,
+        cursusSessionId: normalizeSentinelId(row.cursus_session_id),
+        riskScore: Number(row.risk_score ?? 0),
+        riskLevel: row.risk_level as LearnerRiskSnapshot["riskLevel"],
+        riskFactors: row.risk_factors as Record<string, unknown>,
+        metrics: row.metrics as Record<string, unknown>,
+        modelVersion: row.model_version as string,
+        createdAt: row.created_at as Date | undefined,
+    };
+}
+
+function normalizeSentinelId(value: unknown): number | undefined {
+    const normalized = Number(value);
+    return Number.isFinite(normalized) && normalized >= 0 ? normalized : undefined;
+}
+
+function rowToDashboardSetting(row: RowRecord): DashboardSetting {
+    return {
+        key: row.setting_key as string,
+        value: row.setting_value as Record<string, unknown>,
+        updatedBy: row.updated_by as string | undefined,
+        updatedAt: row.updated_at as Date,
+    };
+}
+
+function rowToLearnerIntervention(row: RowRecord): LearnerIntervention {
+    return {
+        id: row.id as string,
+        userUuid: row.user_uuid as string,
+        cursusSessionId: row.cursus_session_id as number | undefined,
+        riskSnapshot: row.risk_snapshot as Record<string, unknown>,
+        interventionType: row.intervention_type as string,
+        status: row.status as string,
+        priority: row.priority as string,
+        note: row.note as string,
+        assignedAdminUuid: row.assigned_admin_uuid as string | undefined,
+        dueAt: row.due_at as Date | undefined,
+        resolvedAt: row.resolved_at as Date | undefined,
+        resolutionNote: row.resolution_note as string | undefined,
+        createdBy: row.created_by as string,
+        createdAt: row.created_at as Date,
+        updatedAt: row.updated_at as Date,
+    };
+}
+
+function rowToAssignedLearner(row: RowRecord): AssignedLearnerRosterEntry {
+    return {
+        userUuid: row.user_uuid as string,
+        username: row.username as string | undefined,
+        email: row.email as string | undefined,
+        displayName: row.display_name as string | undefined,
+        cursusId: row.cursus_id as number | undefined,
+        cursusSessionId: normalizeSentinelId(row.cursus_session_id),
+        source: row.source as AssignedLearnerRosterEntry["source"],
+        status: row.status as AssignedLearnerRosterEntry["status"],
+        assignedAt: row.assigned_at as Date | undefined,
+        syncedAt: row.synced_at as Date | undefined,
     };
 }
 
