@@ -167,6 +167,50 @@
   }
 }
 
+@container admin-content (max-width: 1100px) {
+  .attendance-metrics,
+  .attendance-metrics.user-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .metric-card-wide {
+    grid-column: span 1;
+  }
+
+  .decision-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .insight-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container admin-content (max-width: 700px) {
+  .attendance-toolbar,
+  .workspace-tabs,
+  .analytics-filters,
+  .data-warning {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .attendance-metrics,
+  .attendance-metrics.user-metrics,
+  .decision-metrics,
+  .insight-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-tabs a,
+  .analytics-filters input,
+  .analytics-filters select,
+  .analytics-filters button {
+    width: 100%;
+    max-width: none;
+  }
+}
+
 @media (max-width: 900px) {
   .attendance-toolbar {
     align-items: flex-start;
@@ -424,6 +468,23 @@
     max-width: none;
   }
 
+  .decision-metrics,
+  .insight-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container admin-content (max-width: 1100px) {
+  .decision-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .insight-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container admin-content (max-width: 700px) {
   .decision-metrics,
   .insight-grid {
     grid-template-columns: 1fr;
