@@ -14,6 +14,10 @@ export class AreaPermissions {
         return this.gameMapAreas.isUserHasAreaAccess(areaId, this.userConnectedTags);
     }
 
+    public setUserConnectedTags(userConnectedTags: readonly string[]): void {
+        this.userConnectedTags = [...userConnectedTags];
+    }
+
     public isOverlappingArea(areaId: string): boolean {
         return this.gameMapAreas.isOverlappingArea(areaId);
     }

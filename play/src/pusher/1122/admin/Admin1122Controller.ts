@@ -2,13 +2,15 @@ import { once } from "events";
 import { randomUUID } from "crypto";
 import type { Application, NextFunction, Request, Response } from "express";
 import express from "express";
+import { VC_REPORT_TIMEZONE } from "../../enums/EnvironmentVariable";
+import { addLocalDays, localDateStartUtc } from "../analytics/AttendanceAggregation";
+import type { CampusTagDefinition } from "../analytics/AnalyticsTypes";
 import { analyticsRepository } from "../db/Database";
 import { userTagService } from "../tags/UserTagService";
-import type { CampusTagDefinition } from "../analytics/AnalyticsTypes";
+import { admin1122AuthMiddleware } from "./Admin1122AuthMiddleware";
 import { admin1122DashboardService } from "./Admin1122DashboardService";
 import { admin1122DecisionDashboardService } from "./Admin1122DecisionDashboardService";
 import { admin1122ExportService } from "./Admin1122ExportService";
-import { admin1122AuthMiddleware } from "./Admin1122AuthMiddleware";
 
 function parseDate(value: unknown): Date | undefined {
     if (typeof value !== "string" || value.length === 0) {
@@ -24,6 +26,25 @@ function paging(req: Request): { limit: number; offset: number } {
     return {
         limit: Number.isFinite(limit) ? limit : 100,
         offset: Number.isFinite(offset) ? offset : 0,
+    };
+}
+
+function interactionDailyFilter(req: Request) {
+    const page = Math.max(Number(req.query.page ?? 1), 1);
+    const pageSize = Math.min(Math.max(Number(req.query.pageSize ?? 25), 1), 100);
+    return {
+        dateFrom: typeof req.query.from === "string" ? req.query.from : undefined,
+        dateTo: typeof req.query.to === "string" ? req.query.to : undefined,
+        actorUsername: typeof req.query.username === "string" ? req.query.username : undefined,
+        eventType: typeof req.query.eventType === "string" ? req.query.eventType : undefined,
+        eventCategory: typeof req.query.eventCategory === "string" ? req.query.eventCategory : undefined,
+        cursusSessionId: parseNumber(req.query.cursusSessionId),
+        campusMapId: parseNumber(req.query.campusMapId),
+        timezone: typeof req.query.timezone === "string" ? req.query.timezone : VC_REPORT_TIMEZONE,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        page,
+        pageSize,
     };
 }
 
@@ -574,6 +595,69 @@ export class Admin1122Controller {
             }
         });
 
+        router.get("/interactions/daily", async (req, res, next) => {
+            try {
+                const filter = interactionDailyFilter(req);
+                const { page, pageSize, ...repositoryFilter } = filter;
+                const result = await analyticsRepository.listUserDailyInteractionReports(repositoryFilter);
+                res.json({ items: result.items, pagination: { page, pageSize, total: result.total } });
+            } catch (error) {
+                next(error);
+            }
+        });
+
+        router.get("/interactions/daily/export.csv", async (req, res, next) => {
+            try {
+                const source = interactionDailyFilter(req);
+                const filter = {
+                    dateFrom: source.dateFrom,
+                    dateTo: source.dateTo,
+                    actorUsername: source.actorUsername,
+                    eventType: source.eventType,
+                    eventCategory: source.eventCategory,
+                    cursusSessionId: source.cursusSessionId,
+                    campusMapId: source.campusMapId,
+                    timezone: source.timezone,
+                };
+                res.header("content-type", "text/csv; charset=utf-8");
+                res.attachment("daily-user-interactions.csv");
+                await writeResponseChunk(res, `${admin1122ExportService.interactionDailyCsvHeader}\n`);
+                for await (const row of analyticsRepository.streamUserDailyInteractionReports(filter)) {
+                    await writeResponseChunk(res, `${admin1122ExportService.interactionDailyToCsvRow(row)}\n`);
+                }
+                res.end();
+            } catch (error) {
+                next(error);
+            }
+        });
+
+        router.get("/interactions/users/:username/days/:date", async (req, res, next) => {
+            try {
+                const timezone = typeof req.query.timezone === "string" ? req.query.timezone : VC_REPORT_TIMEZONE;
+                const report = await analyticsRepository.getUserDailyInteractionReport({
+                    username: req.params.username,
+                    date: req.params.date,
+                    timezone,
+                    cursusSessionId: parseNumber(req.query.cursusSessionId),
+                    campusMapId: parseNumber(req.query.campusMapId),
+                });
+                if (!report) {
+                    res.status(404).json({ error: "Username or daily interaction report not found" });
+                    return;
+                }
+                const events = await analyticsRepository.listInteractionEvents({
+                    actorUsername: req.params.username,
+                    from: localDateStartUtc(req.params.date, timezone),
+                    to: new Date(localDateStartUtc(addLocalDays(req.params.date, 1), timezone).getTime() - 1),
+                    limit: Math.min(Number(req.query.limit ?? 100), 500),
+                    offset: Math.max(Number(req.query.offset ?? 0), 0),
+                });
+                res.json({ report, events });
+            } catch (error) {
+                next(error);
+            }
+        });
+
         router.get("/interactions", async (req, res, next) => {
             try {
                 res.json({
@@ -585,8 +669,12 @@ export class Admin1122Controller {
                         eventType: typeof req.query.eventType === "string" ? req.query.eventType : undefined,
                         actorUserUuid:
                             typeof req.query.actorUserUuid === "string" ? req.query.actorUserUuid : undefined,
+                        actorUsername:
+                            typeof req.query.actorUsername === "string" ? req.query.actorUsername : undefined,
                         targetUserUuid:
                             typeof req.query.targetUserUuid === "string" ? req.query.targetUserUuid : undefined,
+                        targetUsername:
+                            typeof req.query.targetUsername === "string" ? req.query.targetUsername : undefined,
                         roomId: typeof req.query.roomId === "string" ? req.query.roomId : undefined,
                         world: typeof req.query.world === "string" ? req.query.world : undefined,
                         ...paging(req),

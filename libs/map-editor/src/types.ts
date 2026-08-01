@@ -510,6 +510,7 @@ export enum GameMapProperties {
     PLAY_AUDIO_LOOP = "playAudioLoop",
     POLICY = "policy",
     READABLE_BY = "readableBy",
+    REQUIRED_TAG = "requiredTag",
     SCRIPT = "script",
     SCRIPT_DISABLE_MODULE_SUPPORT = "scriptDisableModuleSupport",
     SILENT = "silent",

@@ -2,7 +2,11 @@ import { once } from "events";
 import { PassThrough, type Writable } from "stream";
 import archiver from "archiver";
 import * as XLSX from "xlsx";
-import type { CampusAttendanceSession, CampusDailyAttendance } from "../analytics/AnalyticsTypes";
+import type {
+    CampusAttendanceSession,
+    CampusDailyAttendance,
+    UserDailyInteractionReport,
+} from "../analytics/AnalyticsTypes";
 
 type AttendanceUserSummary = {
     username: string;
@@ -16,6 +20,45 @@ type AttendanceUserSummary = {
 };
 
 export class Admin1122ExportService {
+    public readonly interactionDailyCsvHeader = [
+        "date",
+        "timezone",
+        "username",
+        "display_name",
+        "cursus_session",
+        "total_interactions",
+        "unique_peers",
+        "peer_interactions",
+        "group_interactions",
+        "chat_interactions",
+        "meeting_interactions",
+        "map_interactions",
+        "first_interaction_at",
+        "last_interaction_at",
+    ].join(",");
+
+    public interactionDailyToCsvRow(row: UserDailyInteractionReport): string {
+        const category = (name: string) => row.categories.find((item) => item.category === name)?.count ?? 0;
+        return [
+            row.date,
+            row.timezone,
+            row.username,
+            row.displayName ?? "",
+            row.cursusSessionName ?? row.cursusSessionId ?? "",
+            row.totalInteractions,
+            row.uniquePeerCount,
+            category("peer"),
+            category("group"),
+            category("chat"),
+            category("meeting"),
+            category("map"),
+            row.firstInteractionAt?.toISOString() ?? "",
+            row.lastInteractionAt?.toISOString() ?? "",
+        ]
+            .map((value) => `"${this.safeCell(value)}"`)
+            .join(",");
+    }
+
     public readonly attendanceDailyCsvHeader = [
         "date",
         "username",

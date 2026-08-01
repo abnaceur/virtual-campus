@@ -80,6 +80,24 @@ To make a tile "collidable", you should:
 
     ![](../images/collides-4.png)
 
+### Restricting a tile to users with a tag
+
+To let only tagged users cross a tile, add a `requiredTag` property to the tile in its tileset. The property type must be **string**, and its value must exactly match the required user tag. For example:
+
+```text
+requiredTag = staff
+```
+
+Players with the `staff` tag can cross that tile. For every other player, it behaves like a tile with `collides: true`. Tag matching is case-sensitive, so the tag slug `staff` is different from the displayed badge label `STAFF`.
+
+Do not set both `collides: true` and `requiredTag` on the same tile: `collides: true` takes priority and blocks everyone. Conditional collision is disabled while the tile layer is hidden and is restored when the layer is shown.
+
+The `tiles/staff-access.tsx` tileset provides a ready-to-use 32×32 example. WorkAdventure maps require embedded tilesets at runtime, so embed it into the map from Tiled after importing it.
+
+:::warning Client-side movement rule
+`requiredTag` controls normal avatar physics and click-to-move pathfinding in the client. It is not a server-side security boundary against a modified client. Protect sensitive actions and data with server-side authorization as well.
+:::
+
 Repeat for every tile that should be "collidable".
 
 ## Adding behaviour with properties

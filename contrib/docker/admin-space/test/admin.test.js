@@ -19,12 +19,20 @@ test("database contains all required admin tables", () => {
 test("seeders are idempotent and seed the required super admin", () => {
   const seedAdmin = require("../seeders/001-default-admin");
   const seedSettings = require("../seeders/002-default-settings");
-  seedAdmin(db); seedAdmin(db); seedSettings(db, encrypt); seedSettings(db, encrypt);
+  const seedMap = require("../seeders/003-default-map");
+  process.env.MAPS_PUBLIC_URL = "https://maps.1122.localhost";
+  seedAdmin(db); seedAdmin(db); seedSettings(db, encrypt); seedSettings(db, encrypt); seedMap(db); seedMap(db);
   const admin = db.prepare("SELECT * FROM admin_users WHERE email=?").get("abdeljalil@1122.academy");
+  const map = db.prepare("SELECT * FROM maps WHERE slug=?").get("1122-campus");
   assert.equal(admin.role, "SUPER_ADMIN");
   assert.equal(admin.must_change_password, 1);
   assert.ok(bcrypt.compareSync("changeme_pasword", admin.password_hash));
   assert.equal(db.prepare("SELECT COUNT(*) count FROM admin_users").get().count, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) count FROM maps WHERE slug='1122-campus'").get().count, 1);
+  assert.equal(map.map_url, "https://maps.1122.localhost/1122-maps/map-1122-campus.json");
+  assert.equal(map.play_path, "/_/global/maps.1122.localhost/1122-maps/map-1122-campus.json");
+  assert.equal(map.is_default, 1);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='START_ROOM_URL'").get().value, map.play_path);
 });
 
 test("secret encryption round-trips and runtime OAuth export masks nothing needed by guard", () => {

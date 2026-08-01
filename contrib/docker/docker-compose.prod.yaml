@@ -54,6 +54,7 @@ services:
       - OAUTH_REDIRECT_URI=https://${DOMAIN:-play.1122.ae}/oauth/callback
       - ADMIN_SESSION_SECURE=true
       - CAMPUS_URL=https://${DOMAIN}
+      - MAPS_PUBLIC_URL=${MAPS_PUBLIC_URL:-https://maps.1122.ae}
       - MAP_STORAGE_HEALTH_URL=https://${DOMAIN}/map-storage
     volumes:
       - admin-data:/app/data
@@ -140,7 +141,7 @@ services:
       - API_URL=back:50051
       - PUSHER_URL=https://${DOMAIN}/
       - FRONT_URL=/
-      - START_ROOM_URL=/_/global/workadventure.github.io/map-starter-kit/office.tmj
+      - START_ROOM_URL=${START_ROOM_URL:-/_/global/maps.1122.ae/1122-maps/map-1122-campus.json}
       - DISABLE_ANONYMOUS=false
       - OPENID_SCOPE=${OPENID_SCOPE:-openid email profile cursus}
       - OPENID_USERNAME_CLAIM=${OPENID_USERNAME_CLAIM:-git_username}

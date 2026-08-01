@@ -1964,6 +1964,16 @@ export class GameScene extends DirtyScene {
                 userIsAdminStore.set(this.connection.hasTag("admin"));
                 userIsEditorStore.set(this.connection.hasTag("editor"));
 
+                // Tag assignments can change while the player remains connected.
+                // Rebuild conditional tile/area collision as soon as that happens.
+                // The stream is completed by RoomConnection when the connection closes.
+                // eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
+                this.connection.playerTagsUpdatedMessageStream.subscribe(({ tags }) => {
+                    this.gameMapFrontWrapper.setUserConnectedTags(tags);
+                    userIsAdminStore.set(tags.includes("admin"));
+                    userIsEditorStore.set(tags.includes("editor"));
+                });
+
                 // The userJoinedMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
                 //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
                 this.connection.userJoinedMessageStream.subscribe((message) => {
@@ -3687,6 +3697,8 @@ ${escapedMessage}
     }
 
     private createCollisionWithPlayer() {
+        this.gameMapFrontWrapper.setUserConnectedTags(this.connection?.getAllTags() ?? []);
+
         //add collision layer
         for (const phaserLayer of this.gameMapFrontWrapper.phaserLayers) {
             // Area blocking is handled by Area game objects/colliders.
@@ -3711,7 +3723,7 @@ ${escapedMessage}
                         | Phaser.Types.Physics.Arcade.GameObjectWithBody
                 ) => {}
             );
-            phaserLayer.setCollisionByProperty({ collides: true });
+            this.gameMapFrontWrapper.applyTileCollisionRulesToLayer(phaserLayer);
             if (DEBUG_MODE) {
                 //debug code to see the collision hitbox of the object in the top layer
                 phaserLayer.renderDebug(this.add.graphics(), {

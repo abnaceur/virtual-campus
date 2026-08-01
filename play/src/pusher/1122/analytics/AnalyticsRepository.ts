@@ -18,6 +18,7 @@ import type {
     LearnerDailyEngagement,
     LearnerIntervention,
     LearnerRiskSnapshot,
+    UserDailyInteractionReport,
     AssignedLearnerRosterEntry,
 } from "./AnalyticsTypes";
 
@@ -53,12 +54,21 @@ export type CampusAttendanceFilter = {
 export type CampusInteractionFilter = {
     from?: Date;
     to?: Date;
+    dateFrom?: string;
+    dateTo?: string;
     eventCategory?: string;
     eventType?: string;
     actorUserUuid?: string;
+    actorUsername?: string;
     targetUserUuid?: string;
+    targetUsername?: string;
     roomId?: string;
     world?: string;
+    campusMapId?: number;
+    mapSlug?: string;
+    cursusId?: number;
+    cursusSessionId?: number;
+    timezone?: string;
     limit: number;
     offset: number;
 };
@@ -121,6 +131,19 @@ export interface AnalyticsRepository {
     getUser(userUuid: string): Promise<CampusKnownUser | undefined>;
     addInteractionEvents(events: CampusInteractionEvent[]): Promise<void>;
     listInteractionEvents(filter: CampusInteractionFilter): Promise<CampusInteractionEvent[]>;
+    listUserDailyInteractionReports(
+        filter: CampusInteractionFilter
+    ): Promise<{ items: UserDailyInteractionReport[]; total: number }>;
+    getUserDailyInteractionReport(input: {
+        username: string;
+        date: string;
+        timezone: string;
+        cursusSessionId?: number;
+        campusMapId?: number;
+    }): Promise<UserDailyInteractionReport | undefined>;
+    streamUserDailyInteractionReports(
+        filter: Omit<CampusInteractionFilter, "limit" | "offset">
+    ): AsyncIterable<UserDailyInteractionReport>;
     addAuditLog(log: CampusAdminAuditLog): Promise<void>;
     listAuditLogs(filter: { limit: number; offset: number }): Promise<CampusAdminAuditLog[]>;
     getDashboardSummary(filter: {

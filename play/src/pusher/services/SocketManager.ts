@@ -261,16 +261,16 @@ export class SocketManager implements ZoneEventListener {
         visualTag?: { slug: string; label: string; color: string; textColor: string },
         tags?: string[]
     ): void {
+        if (tags !== undefined) {
+            this.emitTagsLiveUpdate(userUuid, tags);
+        }
+
         for (const room of this.rooms.values()) {
             const listeners = Array.from(room.getListeners());
             const affectedSockets = listeners.filter((listener) => listener.getUserData().userUuid === userUuid);
 
             for (const affectedSocket of affectedSockets) {
                 const socketData = affectedSocket.getUserData();
-                if (tags !== undefined) {
-                    socketData.tags = [...tags];
-                }
-                attendanceSessionService.heartbeat(socketData);
 
                 if (socketData.userId === undefined) {
                     continue;
@@ -329,6 +329,49 @@ export class SocketManager implements ZoneEventListener {
                 }
             }
         }
+    }
+
+    public emitTagsLiveUpdate(userUuid: string, tags: string[]): void {
+        for (const room of this.rooms.values()) {
+            for (const listener of room.getListeners()) {
+                const socketData = listener.getUserData();
+                if (socketData.userUuid !== userUuid) {
+                    continue;
+                }
+
+                this.updateSocketTags(socketData, tags);
+            }
+        }
+    }
+
+    public emitTagLiveUpdate(userUuid: string, tag: string, assigned: boolean): void {
+        for (const room of this.rooms.values()) {
+            for (const listener of room.getListeners()) {
+                const socketData = listener.getUserData();
+                if (socketData.userUuid !== userUuid) {
+                    continue;
+                }
+
+                const tags = new Set(socketData.tags);
+                if (assigned) {
+                    tags.add(tag);
+                } else {
+                    tags.delete(tag);
+                }
+                this.updateSocketTags(socketData, [...tags]);
+            }
+        }
+    }
+
+    private updateSocketTags(socketData: SocketData, tags: string[]): void {
+        socketData.tags = [...tags];
+        attendanceSessionService.heartbeat(socketData);
+        socketData.emitInBatch({
+            message: {
+                $case: "playerTagsUpdatedMessage",
+                playerTagsUpdatedMessage: { tags: [...tags] },
+            },
+        });
     }
 
     public async emitJoinedUserVisualTagUpdate(socketData: SocketData, retryIfRoomMissing = true): Promise<void> {

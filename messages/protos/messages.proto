@@ -782,6 +782,10 @@ message UserMovedMessage {
   PositionMessage position = 2;
 }
 
+message PlayerTagsUpdatedMessage {
+  repeated string tags = 1;
+}
+
 message MoveToPositionMessage{
   PositionMessage position = 1;
 }
@@ -821,6 +825,7 @@ message SubMessage {
     InitSpaceUsersMessage initSpaceUsersMessage = 25;
     AreaPropertyVariableMessage areaPropertyVariableMessage = 26;
     DuplicateUserConnectedMessage duplicateUserConnectedMessage = 27;
+    PlayerTagsUpdatedMessage playerTagsUpdatedMessage = 28;
   }
 }
 

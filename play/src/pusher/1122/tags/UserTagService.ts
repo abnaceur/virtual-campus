@@ -136,6 +136,7 @@ export class UserTagService {
             after: { tag: tagSlug, visualBadgeEnabled: tag.visualBadgeEnabled, source: "admin-space" },
             createdAt: new Date(),
         });
+        await this.syncLiveTagForUser(userUuid, tagSlug, true);
         if (tag.visualBadgeEnabled) {
             await this.syncLiveVisualTagForUser(userUuid, tagSlug);
         }
@@ -159,6 +160,7 @@ export class UserTagService {
             before: { tag: tagSlug, visualBadgeEnabled: tag.visualBadgeEnabled, source: "admin-space" },
             createdAt: new Date(),
         });
+        await this.syncLiveTagForUser(userUuid, tagSlug, false);
         if (tag.visualBadgeEnabled) {
             await this.syncLiveVisualTagForUser(userUuid, tagSlug);
         }
@@ -210,8 +212,7 @@ export class UserTagService {
                           color: primaryVisualTag.color,
                           textColor: primaryVisualTag.textColor,
                       }
-                    : undefined,
-                tags
+                    : undefined
             );
             await analyticsRepository.addAuditLog({
                 action: "visual-tag-live-update-sent",
@@ -229,6 +230,15 @@ export class UserTagService {
                 after: { tag: sourceTag, error: error instanceof Error ? error.message : String(error) },
                 createdAt: new Date(),
             });
+        }
+    }
+
+    public async syncLiveTagForUser(userUuid: string, tag: string, assigned: boolean): Promise<void> {
+        try {
+            const { socketManager } = await import("../../services/SocketManager");
+            socketManager.emitTagLiveUpdate(userUuid, tag, assigned);
+        } catch (error) {
+            console.warn("1122 analytics: failed to push tag live update", error);
         }
     }
 

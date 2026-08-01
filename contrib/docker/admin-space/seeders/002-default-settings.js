@@ -34,7 +34,7 @@ module.exports = function seedDefaultSettings(db, encrypt) {
     ["TURN_USER", "", "string", "video", 1],
     ["TURN_PASSWORD", "", "string", "video", 1],
     ["ENABLE_MAP_EDITOR", "true", "boolean", "maps", 0],
-    ["START_ROOM_URL", "/_/global/maps.1122.ae/starter/map.json", "string", "maps", 0],
+    ["START_ROOM_URL", "/_/global/maps.1122.ae/1122-maps/map-1122-campus.json", "string", "maps", 0],
     ["MAP_STORAGE_URL", "map-storage:50053", "string", "maps", 0],
     ["PUBLIC_MAP_STORAGE_URL", "https://map-storage.1122.ae", "url", "maps", 0],
     ["INTERNAL_MAP_STORAGE_URL", "http://map-storage:3000", "url", "maps", 0],

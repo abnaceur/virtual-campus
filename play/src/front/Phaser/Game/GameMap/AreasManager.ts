@@ -148,6 +148,16 @@ export class AreasManager {
         }, [] as Area[]);
     }
 
+    public setUserConnectedTags(userConnectedTags: readonly string[]): void {
+        this.userConnectedTags = [...userConnectedTags];
+        this.areaPermissions.setUserConnectedTags(userConnectedTags);
+
+        for (const areaId of this.areas.keys()) {
+            this.updateAreaCollision(areaId);
+        }
+        this.updateMapEditorOptionForSpecificAreas();
+    }
+
     /**
      * Returns the list of all areas that should collide for the current player.
      */

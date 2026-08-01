@@ -85,6 +85,7 @@ services:
       ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:-dev-1122-internal-token}
       ADMIN_SESSION_SECURE: "true"
       CAMPUS_URL: ${PUBLIC_URL_SCHEME:-https}://${DOMAIN:-play.1122.localhost}
+      MAPS_PUBLIC_URL: ${PUBLIC_URL_SCHEME:-https}://maps.1122.localhost
       MAP_STORAGE_HEALTH_URL: ${PUBLIC_URL_SCHEME:-https}://map-storage.1122.localhost
       OAUTH_ENVIRONMENT_PRESET: ${OAUTH_ENVIRONMENT_PRESET:-local_host_gateway}
       OAUTH_PROVIDER_BASE_URL: ${OAUTH_PROVIDER_BASE_URL:-http://host.docker.internal:3001}
@@ -186,7 +187,7 @@ services:
       INTERNAL_MAP_STORAGE_URL: http://map-storage:3000
       REDIS_HOST: redis
       ENABLE_OPENAPI_ENDPOINT: "true"
-      START_ROOM_URL: ${START_ROOM_URL:-/_/global/maps.1122.localhost/starter/map.json}
+      START_ROOM_URL: ${START_ROOM_URL:-/_/global/maps.1122.localhost/1122-maps/map-1122-campus.json}
       SERVER_NAME: ${SERVER_NAME:-1122 Virtual Campus (Dev)}
       SERVER_MOTD: ${SERVER_MOTD:-Local source-based development environment}
       ROOM_API_PORT: "50051"

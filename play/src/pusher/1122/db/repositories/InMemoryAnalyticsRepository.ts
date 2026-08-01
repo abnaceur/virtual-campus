@@ -19,6 +19,7 @@ import type {
     LearnerIntervention,
     LearnerRiskSnapshot,
     AssignedLearnerRosterEntry,
+    UserDailyInteractionReport,
 } from "../../analytics/AnalyticsTypes";
 import type {
     AnalyticsRepository,
@@ -30,10 +31,12 @@ import {
     addLocalDays,
     aggregateDailyAttendance,
     localDateStartUtc,
+    localDateString,
     mergeIntervals,
     splitIntervalByLocalDate,
 } from "../../analytics/AttendanceAggregation";
 import { PREDEFINED_1122_TAGS } from "../../tags/TagDefinitions";
+import { normalizeInteractionUsername } from "../../analytics/InteractionTypes";
 
 export class InMemoryAnalyticsRepository implements AnalyticsRepository {
     private readonly users = new Map<string, CampusKnownUser>();
@@ -331,6 +334,23 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
             connectedSeconds: Math.floor((interval.end.getTime() - interval.start.getTime()) / 1000),
         }));
         const identity = sessions[0];
+        const dayInteractions = this.interactions.filter(
+            (event) =>
+                event.actorUserUuid === input.userUuid &&
+                event.occurredAt >= start &&
+                event.occurredAt < end &&
+                this.interactionMatchesAttendanceFilter(event, input)
+        );
+        const interactionBreakdown = new Map<string, { eventType: string; eventCategory: string; count: number }>();
+        for (const event of dayInteractions) {
+            const row = interactionBreakdown.get(event.eventType) ?? {
+                eventType: event.eventType,
+                eventCategory: event.eventCategory,
+                count: 0,
+            };
+            row.count += 1;
+            interactionBreakdown.set(event.eventType, row);
+        }
         return {
             date: input.date,
             timezone: input.timezone,
@@ -341,13 +361,9 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
             sessions,
             maps: this.mapBreakdown(sessions, input.date, input.timezone),
             cursusSessions: this.cursusSessionBreakdown(sessions, input.date, input.timezone),
-            interactionCount: this.interactions.filter(
-                (event) =>
-                    event.actorUserUuid === input.userUuid &&
-                    event.occurredAt >= start &&
-                    event.occurredAt < end &&
-                    this.interactionMatchesAttendanceFilter(event, input)
-            ).length,
+            interactionCount: dayInteractions.length,
+            interactionBreakdown: [...interactionBreakdown.values()],
+            uniquePeerCount: new Set(dayInteractions.flatMap((event) => event.targetUserUuid ?? [])).size,
             hasOpenSession: sessions.some((session) => !session.endedAt),
         };
     }
@@ -581,7 +597,17 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
     }
 
     public addInteractionEvents(events: CampusInteractionEvent[]): Promise<void> {
-        this.interactions.push(...events);
+        this.interactions.push(
+            ...events.map((event) => {
+                const actor = event.actorUserUuid ? this.users.get(event.actorUserUuid) : undefined;
+                const target = event.targetUserUuid ? this.users.get(event.targetUserUuid) : undefined;
+                return {
+                    ...event,
+                    actorUsername: event.actorUsername ?? actor?.username,
+                    targetUsername: event.targetUsername ?? target?.username,
+                };
+            })
+        );
         return Promise.resolve();
     }
 
@@ -591,6 +617,110 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
                 .filter((event) => this.matchesInteractionFilter(event, filter))
                 .slice(filter.offset, filter.offset + filter.limit)
         );
+    }
+
+    public listUserDailyInteractionReports(
+        filter: CampusInteractionFilter
+    ): Promise<{ items: UserDailyInteractionReport[]; total: number }> {
+        const timezone = filter.timezone ?? "UTC";
+        const groups = new Map<string, CampusInteractionEvent[]>();
+        for (const event of this.interactions) {
+            if (!this.matchesInteractionFilter(event, filter) || !event.actorUserUuid) continue;
+            if (!this.interactionMatchesAttendanceFilter(event, filter)) continue;
+            const username = event.actorUsername ?? this.users.get(event.actorUserUuid)?.username;
+            if (!username) continue;
+            const date = localDateString(event.occurredAt, timezone);
+            if (filter.dateFrom && date < filter.dateFrom) continue;
+            if (filter.dateTo && date > filter.dateTo) continue;
+            const normalized = normalizeInteractionUsername(username);
+            if (filter.actorUsername && normalized !== normalizeInteractionUsername(filter.actorUsername)) continue;
+            const key = `${date}\u0000${normalized}\u0000${event.actorUserUuid}`;
+            groups.set(key, [...(groups.get(key) ?? []), { ...event, actorUsername: normalized }]);
+        }
+        const rows = Array.from(groups.entries())
+            .map(([key, events]) => this.toDailyInteractionReport(key, events, timezone))
+            .sort((a, b) => b.date.localeCompare(a.date) || a.username.localeCompare(b.username));
+        return Promise.resolve({
+            items: rows.slice(filter.offset, filter.offset + filter.limit),
+            total: rows.length,
+        });
+    }
+
+    public async getUserDailyInteractionReport(input: {
+        username: string;
+        date: string;
+        timezone: string;
+        cursusSessionId?: number;
+        campusMapId?: number;
+    }): Promise<UserDailyInteractionReport | undefined> {
+        const result = await this.listUserDailyInteractionReports({
+            actorUsername: input.username,
+            dateFrom: input.date,
+            dateTo: input.date,
+            timezone: input.timezone,
+            cursusSessionId: input.cursusSessionId,
+            campusMapId: input.campusMapId,
+            limit: 1,
+            offset: 0,
+        });
+        return result.items[0];
+    }
+
+    public async *streamUserDailyInteractionReports(
+        filter: Omit<CampusInteractionFilter, "limit" | "offset">
+    ): AsyncIterable<UserDailyInteractionReport> {
+        let offset = 0;
+        while (true) {
+            const page = await this.listUserDailyInteractionReports({ ...filter, limit: 500, offset });
+            for (const row of page.items) yield row;
+            if (page.items.length < 500) return;
+            offset += page.items.length;
+        }
+    }
+
+    private toDailyInteractionReport(
+        key: string,
+        events: CampusInteractionEvent[],
+        timezone: string
+    ): UserDailyInteractionReport {
+        const [date, username, userUuid] = key.split("\u0000");
+        const categories = new Map<string, number>();
+        const types = new Map<string, { eventCategory: string; count: number; targets: Set<string> }>();
+        const peers = new Set<string>();
+        for (const event of events) {
+            categories.set(event.eventCategory, (categories.get(event.eventCategory) ?? 0) + 1);
+            const type = types.get(event.eventType) ?? {
+                eventCategory: event.eventCategory,
+                count: 0,
+                targets: new Set<string>(),
+            };
+            type.count += 1;
+            if (event.targetUserUuid) {
+                type.targets.add(event.targetUserUuid);
+                peers.add(event.targetUserUuid);
+            }
+            types.set(event.eventType, type);
+        }
+        const ordered = [...events].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+        return {
+            date,
+            timezone,
+            userUuid,
+            username,
+            displayName: this.users.get(userUuid)?.displayName ?? events[0]?.actorDisplayName,
+            cursusSessionId: events[0]?.cursusSessionId,
+            totalInteractions: events.length,
+            categories: [...categories].map(([category, count]) => ({ category, count })),
+            types: [...types].map(([eventType, value]) => ({
+                eventType,
+                eventCategory: value.eventCategory,
+                count: value.count,
+                uniqueTargetCount: value.targets.size,
+            })),
+            uniquePeerCount: peers.size,
+            firstInteractionAt: ordered[0]?.occurredAt,
+            lastInteractionAt: ordered.at(-1)?.occurredAt,
+        };
     }
 
     public addAuditLog(log: CampusAdminAuditLog): Promise<void> {
@@ -1008,8 +1138,20 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
         if (filter.eventCategory && event.eventCategory !== filter.eventCategory) return false;
         if (filter.eventType && event.eventType !== filter.eventType) return false;
         if (filter.actorUserUuid && event.actorUserUuid !== filter.actorUserUuid) return false;
+        if (
+            filter.actorUsername &&
+            normalizeInteractionUsername(event.actorUsername ?? "") !==
+                normalizeInteractionUsername(filter.actorUsername)
+        )
+            return false;
         if (filter.userUuid && event.actorUserUuid !== filter.userUuid) return false;
         if (filter.targetUserUuid && event.targetUserUuid !== filter.targetUserUuid) return false;
+        if (
+            filter.targetUsername &&
+            normalizeInteractionUsername(event.targetUsername ?? "") !==
+                normalizeInteractionUsername(filter.targetUsername)
+        )
+            return false;
         if (filter.roomId && event.roomId !== filter.roomId) return false;
         if (filter.world && event.world !== filter.world) return false;
         return true;

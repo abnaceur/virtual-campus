@@ -6,7 +6,7 @@ import type {
     AreaDataProperties,
     AreaUpdateCallback,
 } from "@workadventure/map-editor";
-import { AreaCoordinates, GameMapProperties } from "@workadventure/map-editor";
+import { AreaCoordinates, GameMapProperties, isTileColliding } from "@workadventure/map-editor";
 import { MathUtils } from "@workadventure/math-utils";
 import type {
     ITiledMap,
@@ -102,6 +102,7 @@ export class GameMapFrontWrapper {
     private areasCollisionLayerDirty = true;
     private perLayerCollisionGridCache: Map<number, (0 | 1 | 2 | 3)[][]> = new Map<number, (0 | 1 | 2 | 3)[][]>();
     private dirtyLayerIndices: Set<number> = new Set<number>();
+    private userConnectedTags: ReadonlySet<string> = new Set<string>();
 
     private lastProperties = new Map<string, string | boolean | number>();
     private propertiesChangeCallbacks = new Map<string, Array<PropertyChangeCallback>>();
@@ -272,6 +273,7 @@ export class GameMapFrontWrapper {
     }
 
     public initializeAreaManager(userConnectedTags: string[], userCanEdit: boolean) {
+        this.setUserConnectedTags(userConnectedTags);
         const gameMapAreas = this.getGameMap().getWamFile()?.getGameMapAreas();
         // If gameMapAreas is undefined, we are on a public map
         if (gameMapAreas !== undefined) {
@@ -359,7 +361,7 @@ export class GameMapFrontWrapper {
         const phaserLayer = this.findPhaserLayer(layerName);
         if (phaserLayer != undefined) {
             phaserLayer.setVisible(visible);
-            phaserLayer.setCollisionByProperty({ collides: true }, visible);
+            this.applyTileCollisionRulesToLayer(phaserLayer);
             this.invalidateCollisionGrid();
         } else {
             const phaserLayers = this.findPhaserLayers(layerName + "/");
@@ -373,10 +375,68 @@ export class GameMapFrontWrapper {
             }
             for (let i = 0; i < phaserLayers.length; i++) {
                 phaserLayers[i].setVisible(visible);
-                phaserLayers[i].setCollisionByProperty({ collides: true }, visible);
+                this.applyTileCollisionRulesToLayer(phaserLayers[i]);
             }
             this.invalidateCollisionGrid();
         }
+    }
+
+    /**
+     * Updates the tags used by conditional tile collision and rebuilds every
+     * affected Phaser layer and pathfinding cache.
+     */
+    public setUserConnectedTags(userConnectedTags: readonly string[]): void {
+        const nextTags = new Set(userConnectedTags);
+        const tagsChanged =
+            nextTags.size !== this.userConnectedTags.size ||
+            Array.from(nextTags).some((tag) => !this.userConnectedTags.has(tag));
+
+        if (!tagsChanged) {
+            return;
+        }
+
+        this.userConnectedTags = nextTags;
+        this.areasManager?.setUserConnectedTags(userConnectedTags);
+
+        for (const phaserLayer of this.phaserLayers) {
+            this.applyTileCollisionRulesToLayer(phaserLayer);
+            this.invalidateCollisionGrid({ modifiedLayer: phaserLayer });
+        }
+    }
+
+    /**
+     * Applies the shared `collides` / `requiredTag` rule to a complete layer.
+     */
+    public applyTileCollisionRulesToLayer(phaserLayer: TilemapLayer): void {
+        const collisionEnabled = this.isLayerCollisionEnabled(phaserLayer);
+
+        phaserLayer.forEachTile((tile) => {
+            this.applyTileCollisionRule(tile, collisionEnabled, false);
+        });
+        phaserLayer.calculateFacesWithin(0, 0, phaserLayer.layer.width, phaserLayer.layer.height);
+    }
+
+    private applyTileCollisionRule(
+        tile: Phaser.Tilemaps.Tile,
+        collisionEnabled?: boolean,
+        recalculateFaces = true
+    ): void {
+        const isCollisionEnabled =
+            collisionEnabled ?? (tile.tilemapLayer ? this.isLayerCollisionEnabled(tile.tilemapLayer) : false);
+        const collides = isTileColliding(
+            tile.properties as Record<string, unknown>,
+            this.userConnectedTags,
+            isCollisionEnabled
+        );
+        tile.setCollision(collides, collides, collides, collides, recalculateFaces);
+    }
+
+    private isLayerCollisionEnabled(phaserLayer: TilemapLayer): boolean {
+        return (
+            phaserLayer === this.entitiesCollisionLayer ||
+            phaserLayer === this.areasCollisionLayer ||
+            phaserLayer.visible
+        );
     }
 
     /**
@@ -776,7 +836,12 @@ export class GameMapFrontWrapper {
         const phaserLayer = this.findPhaserLayer(layer);
         if (phaserLayer) {
             if (tile === null) {
-                phaserLayer.putTileAt(-1, x, y);
+                this.gameMap.putTileInFlatLayer(0, x, y, layer);
+                const phaserTile = phaserLayer.putTileAt(-1, x, y);
+                if (phaserTile !== null) {
+                    phaserTile.properties = {};
+                    this.applyTileCollisionRule(phaserTile);
+                }
             } else {
                 const tileIndex = this.gameMap.getIndexForTileType(tile);
                 if (tileIndex === undefined) {
@@ -786,11 +851,11 @@ export class GameMapFrontWrapper {
                 this.gameMap.putTileInFlatLayer(tileIndex, x, y, layer);
                 const phaserTile = phaserLayer.putTileAt(tileIndex, x, y);
                 if (phaserTile !== null) {
+                    phaserTile.properties = {};
                     for (const property of this.gameMap.getTileProperty(tileIndex)) {
-                        if (property.name === GameMapProperties.COLLIDES && property.value) {
-                            phaserTile.setCollision(true);
-                        }
+                        phaserTile.properties[property.name] = property.value;
                     }
+                    this.applyTileCollisionRule(phaserTile);
                 }
             }
             this.invalidateCollisionGrid({ modifiedLayer: phaserLayer });
@@ -1400,9 +1465,15 @@ export class GameMapFrontWrapper {
             }
         }
 
+        const collisionEnabled = this.isLayerCollisionEnabled(layer);
+
         return layer.layer.data.map((row) =>
             row.map((tile) =>
-                tile.properties?.[GameMapProperties.COLLIDES]
+                isTileColliding(
+                    (tile.properties ?? {}) as Record<string, unknown>,
+                    this.userConnectedTags,
+                    collisionEnabled
+                )
                     ? 1
                     : (isExitLayer && tile.index !== -1) ||
                       tile.properties?.[GameMapProperties.EXIT_URL] ||

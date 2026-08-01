@@ -31,6 +31,7 @@ import type {
     MoveToPositionMessage as MoveToPositionMessageProto,
     LocatePositionMessage as LocatePositionMessageProto,
     PlayerDetailsUpdatedMessage as PlayerDetailsUpdatedMessageTsProto,
+    PlayerTagsUpdatedMessage as PlayerTagsUpdatedMessageTsProto,
     PositionMessage as PositionMessageTsProto,
     PositionMessage_Direction,
     QueryMessage,
@@ -214,6 +215,8 @@ export class RoomConnection implements RoomConnection {
     public readonly editMapCommandMessageStream = this._editMapCommandMessageStream.asObservable();
     private readonly _playerDetailsUpdatedMessageStream = new Subject<PlayerDetailsUpdatedMessageTsProto>();
     public readonly playerDetailsUpdatedMessageStream = this._playerDetailsUpdatedMessageStream.asObservable();
+    private readonly _playerTagsUpdatedMessageStream = new Subject<PlayerTagsUpdatedMessageTsProto>();
+    public readonly playerTagsUpdatedMessageStream = this._playerTagsUpdatedMessageStream.asObservable();
 
     private readonly _websocketErrorStream = new Subject<Event>();
     public readonly websocketErrorStream = this._websocketErrorStream.asObservable();
@@ -417,6 +420,11 @@ export class RoomConnection implements RoomConnection {
                                         this._playerDetailsUpdatedMessageStream.next(
                                             subMessage.playerDetailsUpdatedMessage
                                         );
+                                        break;
+                                    }
+                                    case "playerTagsUpdatedMessage": {
+                                        this.tags = [...subMessage.playerTagsUpdatedMessage.tags];
+                                        this._playerTagsUpdatedMessageStream.next(subMessage.playerTagsUpdatedMessage);
                                         break;
                                     }
                                     case "variableMessage": {
@@ -2070,6 +2078,7 @@ export class RoomConnection implements RoomConnection {
         this._areaPropertyVariableMessageStream.complete();
         this._editMapCommandMessageStream.complete();
         this._playerDetailsUpdatedMessageStream.complete();
+        this._playerTagsUpdatedMessageStream.complete();
         this._websocketErrorStream.complete();
         this._connectionErrorStream.complete();
         this._moveToPositionMessageStream.complete();

@@ -16,7 +16,7 @@ Use [`docker-compose.prod.yaml`](./docker-compose.prod.yaml) only for deployment
 - Source-mounted `play`, `back`, `map-storage`, `uploader`, and `messages` services
 - Redis and icon service
 - PostgreSQL `virtual-campus-db` for 1122 attendance, tags, audit logs, and interaction analytics
-- A local `maps` host for `START_ROOM_URL=/_/global/maps.1122.localhost/starter/map.json`
+- A local `maps` host for `START_ROOM_URL=/_/global/maps.1122.localhost/1122-maps/map-1122-campus.json`
 - Local Jitsi (`jitsi-web`, `prosody`, `jicofo`, `jvb`) exposed at `https://meet.1122.localhost`
 
 ## Start

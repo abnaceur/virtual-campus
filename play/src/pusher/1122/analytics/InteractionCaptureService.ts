@@ -14,36 +14,11 @@ import {
 import { analyticsRepository } from "../db/Database";
 import type { CampusInteractionEvent } from "./AnalyticsTypes";
 import { AnalyticsSanitizer } from "./AnalyticsSanitizer";
-
-const EVENT_CATEGORY: Record<string, string> = {
-    user_joined: "presence",
-    user_left: "presence",
-    failed_join: "presence",
-    user_moved_sampled: "movement",
-    availability_changed: "presence",
-    setPlayerDetailsMessage: "presence",
-    updateChatIdMessage: "presence",
-    emotePromptMessage: "emote",
-    followRequestMessage: "follow",
-    followConfirmationMessage: "follow",
-    followAbortMessage: "follow",
-    lockGroupPromptMessage: "proximity",
-    meetingInvitationRequestMessage: "meeting",
-    meetingInvitationResponseMessage: "meeting",
-    enterChatRoomAreaQuery: "chat_area",
-    leaveChatRoomAreaMessage: "chat_area",
-    joinSpaceQuery: "space",
-    leaveSpaceQuery: "space",
-    publicEvent: "map_interaction",
-    privateEvent: "map_interaction",
-    backEvent: "map_interaction",
-    itemEventMessage: "map_interaction",
-    variableMessage: "map_interaction",
-    setAreaPropertyVariableMessage: "map_interaction",
-    reportPlayerMessage: "admin_action",
-    banPlayerMessage: "admin_action",
-    playGlobalMessage: "admin_action",
-};
+import {
+    CAMPUS_INTERACTION_CATEGORY,
+    interactionTypeForSourceEvent,
+    normalizeInteractionUsername,
+} from "./InteractionTypes";
 
 export class InteractionCaptureService {
     private readonly sanitizer = new AnalyticsSanitizer(VC_ANALYTICS_HASH_SECRET);
@@ -56,21 +31,28 @@ export class InteractionCaptureService {
             return;
         }
         const socketData = socket.getUserData();
+        const type = interactionTypeForSourceEvent(eventType);
+        const username = normalizeInteractionUsername(socketData.username ?? "");
+        if (!type || !socketData.userUuid || !username) {
+            return;
+        }
         this.enqueue({
             eventId: randomUUID(),
-            eventType,
-            eventCategory: EVENT_CATEGORY[eventType] ?? "system",
+            eventType: type,
+            eventCategory: CAMPUS_INTERACTION_CATEGORY[type],
             actorUserUuid: socketData.userUuid,
+            actorUsername: username,
             actorDisplayName: socketData.name,
             roomId: socketData.roomId,
             roomName: socketData.roomName,
             world: socketData.world,
+            campusMapId: socketData.campusMapId,
+            mapSlug: socketData.mapSlug,
+            cursusId: socketData.cursusId,
+            cursusSessionId: socketData.cursusSessionId,
             position: { x: socketData.position.x, y: socketData.position.y },
             metadata: this.sanitizer.sanitizeMetadata({
-                messageCase: eventType,
-                availabilityStatus: socketData.availabilityStatus,
-                cameraState: socketData.cameraState,
-                microphoneState: socketData.microphoneState,
+                sourceEvent: eventType,
                 ...metadata,
             }),
             occurredAt: new Date(),

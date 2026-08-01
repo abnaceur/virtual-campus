@@ -774,7 +774,9 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
             ]
         );
         const interactions = await this.pool.query(
-            `SELECT count(*)::int AS count
+            `SELECT event_type, event_category, count(*)::int AS count,
+                    count(DISTINCT target_user_uuid)::int AS unique_target_count,
+                    array_agg(DISTINCT target_user_uuid) FILTER (WHERE target_user_uuid IS NOT NULL) AS target_user_uuids
              FROM vc_interaction_events
              WHERE actor_user_uuid = $1
                AND occurred_at >= $2
@@ -789,7 +791,8 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
                      AND ($5::text IS NULL OR s.map_slug = $5)
                      AND ($6::bigint IS NULL OR s.cursus_id = $6)
                      AND ($7::bigint IS NULL OR s.cursus_session_id = $7)
-               ))`,
+               ))
+             GROUP BY event_type, event_category`,
             [input.userUuid, start, end, input.campusMapId, input.mapSlug, input.cursusId, input.cursusSessionId]
         );
         const identity = sessions[0];
@@ -812,7 +815,17 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
                 cursusSessionName: row.cursus_session_name,
                 connectedSeconds: Number(row.unique_connected_seconds ?? 0),
             })),
-            interactionCount: Number(interactions.rows[0]?.count ?? 0),
+            interactionCount: interactions.rows.reduce((sum, row) => sum + Number(row.count), 0),
+            interactionBreakdown: interactions.rows.map((row) => ({
+                eventType: row.event_type as string,
+                eventCategory: row.event_category as string,
+                count: Number(row.count),
+            })),
+            uniquePeerCount: new Set(
+                interactions.rows.flatMap((row) =>
+                    Array.isArray(row.target_user_uuids) ? (row.target_user_uuids as string[]) : []
+                )
+            ).size,
             hasOpenSession: sessions.some((session) => !session.endedAt),
         };
     }
@@ -1518,24 +1531,32 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
             events.map((event) =>
                 this.pool.query(
                     `INSERT INTO vc_interaction_events
-                    (event_id, event_type, event_category, actor_user_uuid, actor_display_name, target_user_uuid,
-                     target_display_name, room_id, room_name, world, space_name, group_id, position_x, position_y,
+                    (event_id, event_type, event_category, actor_user_uuid, actor_username,
+                     normalized_actor_username, actor_display_name, target_user_uuid, target_username,
+                     normalized_target_username, target_display_name, room_id, room_name, world, space_name,
+                     group_id, campus_map_id, map_slug, cursus_id, cursus_session_id, position_x, position_y,
                      metadata_json, occurred_at)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+                 VALUES ($1,$2,$3,$4,$5,lower(trim($5)),$6,$7,$8,lower(trim($8)),$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
                  ON CONFLICT (event_id) DO NOTHING`,
                     [
                         event.eventId,
                         event.eventType,
                         event.eventCategory,
                         event.actorUserUuid,
+                        event.actorUsername,
                         event.actorDisplayName,
                         event.targetUserUuid,
+                        event.targetUsername,
                         event.targetDisplayName,
                         event.roomId,
                         event.roomName,
                         event.world,
                         event.spaceName,
                         event.groupId,
+                        event.campusMapId,
+                        event.mapSlug,
+                        event.cursusId,
+                        event.cursusSessionId,
                         event.position?.x,
                         event.position?.y,
                         event.metadata ?? {},
@@ -1557,8 +1578,14 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
                AND ($6::text IS NULL OR target_user_uuid = $6)
                AND ($7::text IS NULL OR room_id = $7)
                AND ($8::text IS NULL OR world = $8)
+               AND ($9::text IS NULL OR normalized_actor_username = lower(trim($9)))
+               AND ($10::text IS NULL OR normalized_target_username = lower(trim($10)))
+               AND ($11::bigint IS NULL OR campus_map_id = $11)
+               AND ($12::text IS NULL OR map_slug = $12)
+               AND ($13::bigint IS NULL OR cursus_id = $13)
+               AND ($14::bigint IS NULL OR cursus_session_id = $14)
              ORDER BY occurred_at DESC
-             LIMIT $9 OFFSET $10`,
+             LIMIT $15 OFFSET $16`,
             [
                 filter.from,
                 filter.to,
@@ -1568,11 +1595,135 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
                 filter.targetUserUuid,
                 filter.roomId,
                 filter.world,
+                filter.actorUsername,
+                filter.targetUsername,
+                filter.campusMapId,
+                filter.mapSlug,
+                filter.cursusId,
+                filter.cursusSessionId,
                 filter.limit,
                 filter.offset,
             ]
         );
         return result.rows.map(rowToInteraction);
+    }
+
+    public async listUserDailyInteractionReports(filter: CampusInteractionFilter) {
+        const timezone = filter.timezone ?? VC_REPORT_TIMEZONE;
+        const result = await this.pool.query(
+            `WITH filtered AS (
+                SELECT e.*, (e.occurred_at AT TIME ZONE $1)::date AS local_date,
+                       COALESCE(e.normalized_actor_username, lower(trim(e.actor_username)), lower(trim(u.username))) AS report_username,
+                       COALESCE(e.actor_display_name, u.display_name) AS report_display_name
+                FROM vc_interaction_events e
+                LEFT JOIN vc_users u ON u.user_uuid = e.actor_user_uuid
+                WHERE e.actor_user_uuid IS NOT NULL
+                  AND COALESCE(e.normalized_actor_username, lower(trim(e.actor_username)), lower(trim(u.username))) IS NOT NULL
+                  AND ($2::date IS NULL OR (e.occurred_at AT TIME ZONE $1)::date >= $2)
+                  AND ($3::date IS NULL OR (e.occurred_at AT TIME ZONE $1)::date <= $3)
+                  AND ($4::text IS NULL OR COALESCE(e.normalized_actor_username, lower(trim(e.actor_username)), lower(trim(u.username))) = lower(trim($4)))
+                  AND ($5::text IS NULL OR e.event_category = $5)
+                  AND ($6::text IS NULL OR e.event_type = $6)
+                  AND ($7::bigint IS NULL OR e.campus_map_id = $7)
+                  AND ($8::bigint IS NULL OR e.cursus_session_id = $8)
+            ), typed AS (
+                SELECT local_date, report_username, actor_user_uuid, max(report_display_name) AS display_name,
+                       event_type, event_category, count(*)::int AS count,
+                       count(DISTINCT target_user_uuid)::int AS unique_target_count
+                FROM filtered
+                GROUP BY local_date, report_username, actor_user_uuid, event_type, event_category
+            ), type_rows AS (
+                SELECT local_date, report_username, actor_user_uuid, max(display_name) AS display_name,
+                       sum(count)::int AS total_interactions,
+                       jsonb_agg(jsonb_build_object('eventType', event_type, 'eventCategory', event_category,
+                           'count', count, 'uniqueTargetCount', unique_target_count) ORDER BY event_type) AS types
+                FROM typed GROUP BY local_date, report_username, actor_user_uuid
+            ), category_rows AS (
+                SELECT local_date, report_username, actor_user_uuid,
+                       jsonb_agg(jsonb_build_object('category', event_category, 'count', count) ORDER BY event_category) AS categories
+                FROM (
+                    SELECT local_date, report_username, actor_user_uuid, event_category, count(*)::int AS count
+                    FROM filtered GROUP BY local_date, report_username, actor_user_uuid, event_category
+                ) categories GROUP BY local_date, report_username, actor_user_uuid
+            ), daily AS (
+                SELECT local_date, report_username, actor_user_uuid,
+                       count(DISTINCT target_user_uuid)::int AS unique_peer_count,
+                       min(occurred_at) AS first_interaction_at, max(occurred_at) AS last_interaction_at,
+                       max(cursus_session_id) AS cursus_session_id
+                FROM filtered GROUP BY local_date, report_username, actor_user_uuid
+            )
+            SELECT t.*, c.categories, d.unique_peer_count, d.first_interaction_at, d.last_interaction_at,
+                   d.cursus_session_id, count(*) OVER()::int AS total_rows
+            FROM type_rows t
+            JOIN category_rows c USING (local_date, report_username, actor_user_uuid)
+            JOIN daily d USING (local_date, report_username, actor_user_uuid)
+            ORDER BY local_date DESC, report_username
+            LIMIT $9 OFFSET $10`,
+            [
+                timezone,
+                filter.dateFrom,
+                filter.dateTo,
+                filter.actorUsername,
+                filter.eventCategory,
+                filter.eventType,
+                filter.campusMapId,
+                filter.cursusSessionId,
+                filter.limit,
+                filter.offset,
+            ]
+        );
+        return {
+            items: result.rows.map((row) => ({
+                date: String(row.local_date).slice(0, 10),
+                timezone,
+                userUuid: row.actor_user_uuid as string,
+                username: row.report_username as string,
+                displayName: row.display_name as string | undefined,
+                cursusSessionId: row.cursus_session_id as number | undefined,
+                totalInteractions: Number(row.total_interactions),
+                categories: row.categories as Array<{ category: string; count: number }>,
+                types: row.types as Array<{
+                    eventType: string;
+                    eventCategory: string;
+                    count: number;
+                    uniqueTargetCount: number;
+                }>,
+                uniquePeerCount: Number(row.unique_peer_count),
+                firstInteractionAt: row.first_interaction_at as Date,
+                lastInteractionAt: row.last_interaction_at as Date,
+            })),
+            total: Number(result.rows[0]?.total_rows ?? 0),
+        };
+    }
+
+    public async getUserDailyInteractionReport(input: {
+        username: string;
+        date: string;
+        timezone: string;
+        cursusSessionId?: number;
+        campusMapId?: number;
+    }) {
+        const result = await this.listUserDailyInteractionReports({
+            actorUsername: input.username,
+            dateFrom: input.date,
+            dateTo: input.date,
+            timezone: input.timezone,
+            cursusSessionId: input.cursusSessionId,
+            campusMapId: input.campusMapId,
+            limit: 1,
+            offset: 0,
+        });
+        return result.items[0];
+    }
+
+    public async *streamUserDailyInteractionReports(filter: Omit<CampusInteractionFilter, "limit" | "offset">) {
+        let offset = 0;
+        while (true) {
+            const page = await this.listUserDailyInteractionReports({ ...filter, limit: 500, offset });
+            for (const row of page.items) yield row;
+            if (page.items.length < 500) return;
+            offset += page.items.length;
+        }
     }
 
     public async addAuditLog(log: CampusAdminAuditLog): Promise<void> {
@@ -2188,14 +2339,20 @@ function rowToInteraction(row: RowRecord): CampusInteractionEvent {
         eventType: row.event_type as string,
         eventCategory: row.event_category as string,
         actorUserUuid: row.actor_user_uuid as string | undefined,
+        actorUsername: row.actor_username as string | undefined,
         actorDisplayName: row.actor_display_name as string | undefined,
         targetUserUuid: row.target_user_uuid as string | undefined,
+        targetUsername: row.target_username as string | undefined,
         targetDisplayName: row.target_display_name as string | undefined,
         roomId: row.room_id as string | undefined,
         roomName: row.room_name as string | undefined,
         world: row.world as string | undefined,
         spaceName: row.space_name as string | undefined,
         groupId: row.group_id as string | undefined,
+        campusMapId: row.campus_map_id as number | undefined,
+        mapSlug: row.map_slug as string | undefined,
+        cursusId: row.cursus_id as number | undefined,
+        cursusSessionId: row.cursus_session_id as number | undefined,
         position:
             row.position_x === null || row.position_y === null
                 ? undefined

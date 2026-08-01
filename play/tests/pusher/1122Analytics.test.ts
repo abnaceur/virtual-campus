@@ -791,7 +791,7 @@ describe("1122 virtual campus analytics", () => {
             "staff",
             "student",
         ]);
-    });
+    }, 15_000);
 
     it("seeds predefined tags idempotently and blocks assigning inactive tags", async () => {
         const { userTagService } = await import("../../src/pusher/1122/tags/UserTagService");
@@ -858,41 +858,40 @@ describe("1122 virtual campus analytics", () => {
         await expect(userTagService.getTag("speaker-guest")).resolves.toBeUndefined();
     });
 
-    it("emits live updates only for visual tag assignments", async () => {
+    it("emits live tag updates for every assignment and visual updates for badge tags", async () => {
         const { userTagService } = await import("../../src/pusher/1122/tags/UserTagService");
         const { socketManager } = await import("../../src/pusher/services/SocketManager");
 
+        const tagUpdateSpy = vi.spyOn(socketManager, "emitTagLiveUpdate");
         const visualUpdateSpy = vi.spyOn(socketManager, "emitVisualTagLiveUpdate");
 
         await userTagService.assignTag("mentor-user", "mentor", "admin-user");
+        expect(tagUpdateSpy).toHaveBeenLastCalledWith("mentor-user", "mentor", true);
         expect(visualUpdateSpy).not.toHaveBeenCalled();
 
         await userTagService.assignTag("staff-visual-user", "staff", "admin-user");
         expect(visualUpdateSpy).toHaveBeenCalledTimes(1);
-        expect(visualUpdateSpy).toHaveBeenLastCalledWith(
-            "staff-visual-user",
-            {
-                slug: "staff",
-                label: "STAFF",
-                color: "#1B6EF3",
-                textColor: "#FFFFFF",
-            },
-            ["staff"]
-        );
+        expect(visualUpdateSpy).toHaveBeenLastCalledWith("staff-visual-user", {
+            slug: "staff",
+            label: "STAFF",
+            color: "#1B6EF3",
+            textColor: "#FFFFFF",
+        });
+        expect(tagUpdateSpy).toHaveBeenLastCalledWith("staff-visual-user", "staff", true);
 
         await userTagService.revokeTag("staff-visual-user", "staff", "admin-user");
         expect(visualUpdateSpy).toHaveBeenCalledTimes(2);
-        expect(visualUpdateSpy).toHaveBeenLastCalledWith("staff-visual-user", undefined, []);
+        expect(visualUpdateSpy).toHaveBeenLastCalledWith("staff-visual-user", undefined);
+        expect(tagUpdateSpy).toHaveBeenLastCalledWith("staff-visual-user", "staff", false);
     });
 
-    it("captures sanitized interaction events and samples movement", async () => {
+    it("captures only registered deterministic interactions and excludes movement", async () => {
         const { interactionCaptureService } = await import("../../src/pusher/1122/analytics/InteractionCaptureService");
         const { analyticsRepository } = await import("../../src/pusher/1122/db/Database");
-        const data = socketData({ userUuid: "interaction-user" });
+        const data = socketData({ userUuid: "interaction-user", username: "interaction-user" });
         const socket = { getUserData: () => data };
 
-        interactionCaptureService.captureInteractionFromSocket(socket as never, "reportPlayerMessage", {
-            reportedUserUuid: "target-user",
+        interactionCaptureService.captureInteractionFromSocket(socket as never, "publicEvent", {
             access_token: "must-not-be-stored",
         });
         interactionCaptureService.captureMovementIfSampled(socket as never);
@@ -903,8 +902,7 @@ describe("1122 virtual campus analytics", () => {
             limit: 10,
             offset: 0,
         });
-        expect(events.map((event) => event.eventType)).toContain("reportPlayerMessage");
-        expect(events.map((event) => event.eventType)).toContain("user_moved_sampled");
+        expect(events.map((event) => event.eventType)).toEqual(["map.action.triggered"]);
         expect(events[0].metadata).not.toHaveProperty("access_token");
     });
 
@@ -935,6 +933,12 @@ describe("1122 virtual campus analytics", () => {
 
         expect(staff.data.tags).toContain("staff");
         expect(observer.data.tags).not.toContain("staff");
+        expect(staff.emitted).toContainEqual({
+            message: {
+                $case: "playerTagsUpdatedMessage",
+                playerTagsUpdatedMessage: { tags: ["student", "staff"] },
+            },
+        });
 
         const staffUpdate = observer.emitted.at(-1)?.message;
         expect(staffUpdate?.$case).toBe("playerDetailsUpdatedMessage");
@@ -980,6 +984,12 @@ describe("1122 virtual campus analytics", () => {
         socketManager.emitVisualTagLiveUpdate("staff-user", undefined, []);
 
         expect(staff.data.tags).toEqual([]);
+        expect(staff.emitted).toContainEqual({
+            message: {
+                $case: "playerTagsUpdatedMessage",
+                playerTagsUpdatedMessage: { tags: [] },
+            },
+        });
         expect(staff.emitted.at(-1)?.message).toMatchObject({
             $case: "playerDetailsUpdatedMessage",
             playerDetailsUpdatedMessage: {

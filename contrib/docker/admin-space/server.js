@@ -8,6 +8,7 @@ const { db, encrypt, decrypt, audit, getOAuthConfig, exportOAuthConfig } = requi
 
 require("./seeders/001-default-admin")(db);
 require("./seeders/002-default-settings")(db, encrypt);
+require("./seeders/003-default-map")(db);
 exportOAuthConfig();
 
 const app = express();
@@ -1394,29 +1395,58 @@ app.get("/admin/interactions", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), asy
   try {
     const from = String(req.query.from || "");
     const to = String(req.query.to || "");
+    const username = String(req.query.username || "");
     const eventType = String(req.query.eventType || "");
     const eventCategory = String(req.query.eventCategory || "");
-    const [events, summary] = await Promise.all([
-      campusApi(`/interactions${queryString({ from, to, eventType, eventCategory })}`),
-      campusApi(`/interactions/summary${queryString({ from, to })}`)
-    ]);
-    const items = events?.items || [];
-    const topInteractions = summary?.topInteractions || [];
+    const timezone = String(req.query.timezone || reportTimezone());
+    const pageNumber = Math.max(Number(req.query.page || 1), 1);
+    const response = await campusApi(`/interactions/daily${queryString({ from, to, username, eventType, eventCategory, timezone, page: pageNumber, pageSize: 25 })}`);
+    const items = response?.items || [];
+    const total = Number(response?.pagination?.total || 0);
+    const totalInteractions = items.reduce((sum, item) => sum + Number(item.totalInteractions || 0), 0);
+    const categoryCount = (item, category) => Number((item.categories || []).find((row) => row.category === category)?.count || 0);
+    const typeCounts = new Map();
+    for (const item of items) for (const type of item.types || []) typeCounts.set(type.eventType, (typeCounts.get(type.eventType) || 0) + Number(type.count || 0));
+    const topType = [...typeCounts.entries()].sort((a, b) => b[1] - a[1])[0];
     res.send(page(req, "Interactions", `<section class="card">
-      <form class="filters">
-        <input type="date" name="from" value="${h(from)}">
-        <input type="date" name="to" value="${h(to)}">
-        <input name="eventCategory" value="${h(eventCategory)}" placeholder="Category">
-        <input name="eventType" value="${h(eventType)}" placeholder="Event type">
-        <button>Filter</button>
-      </form>
-      <div class="grid two">
-        <article><h2>Top interaction types</h2>${topInteractions.length ? topInteractions.map((item) => `<div class="status-row"><span>${h(item.eventType)}</span><strong>${fmtNumber(item.count)}</strong></div>`).join("") : `<p class="muted">No interaction summary yet.</p>`}</article>
-        <article><h2>Event timeline</h2>${items.length ? items.slice(0, 20).map((event) => `<div class="activity"><strong>${h(event.eventType)}</strong><span>${h(event.actorDisplayName || event.actorUserUuid || "system")} · ${fmtDate(event.occurredAt)}</span></div>`).join("") : `<p class="muted">No events found.</p>`}</article>
-      </div>
+      <div class="section-heading"><div><h2>Daily player interactions</h2><p>Actions performed by Gateway git_username, grouped by local report day and type.</p></div><a class="button" href="/admin/interactions/export.csv${queryString({ from, to, username, eventType, eventCategory, timezone })}">Export CSV</a></div>
+      <form class="filters"><label>From<input type="date" name="from" value="${h(from)}"></label><label>To<input type="date" name="to" value="${h(to)}"></label><label>Gateway username<input name="username" value="${h(username)}" placeholder="Exact git_username"></label><label>Category<select name="eventCategory"><option value="">All categories</option>${["peer","group","chat","meeting","map"].map((value) => `<option value="${value}"${selected(eventCategory,value)}>${value}</option>`).join("")}</select></label><label>Type<input name="eventType" value="${h(eventType)}" placeholder="map.action.triggered"></label><input type="hidden" name="timezone" value="${h(timezone)}"><button>Apply filters</button><a class="button" href="/admin/interactions">Clear filters</a></form>
+      <div class="summary-grid"><article><small>Players with interactions</small><strong>${fmtNumber(total)}</strong><span>daily player rows</span></article><article><small>Total interactions</small><strong>${fmtNumber(totalInteractions)}</strong><span>on this page</span></article><article><small>Average per player-day</small><strong>${items.length ? fmtNumber(Math.round(totalInteractions/items.length)) : "0"}</strong><span>actions performed</span></article><article><small>Most frequent type</small><strong class="metric-text">${h(topType?.[0] || "—")}</strong><span>${topType ? fmtNumber(topType[1]) : "No data"}</span></article></div>
+      <p class="muted report-context">Timezone: ${h(timezone)}${from || to ? ` · Range: ${h(from || "earliest")} to ${h(to || "latest")}` : ""}</p>
+      <div class="table-wrap"><table><thead><tr><th>Date</th><th>Username</th><th>Display name</th><th>Total</th><th>Peer</th><th>Group</th><th>Chat</th><th>Meeting</th><th>Map</th><th>Unique peers</th><th>First</th><th>Last</th><th>Action</th></tr></thead><tbody>${items.map((item) => `<tr><td>${h(item.date)}</td><td><strong>${h(item.username)}</strong></td><td>${h(item.displayName || "—")}</td><td><strong>${fmtNumber(item.totalInteractions)}</strong></td><td>${fmtNumber(categoryCount(item,"peer"))}</td><td>${fmtNumber(categoryCount(item,"group"))}</td><td>${fmtNumber(categoryCount(item,"chat"))}</td><td>${fmtNumber(categoryCount(item,"meeting"))}</td><td>${fmtNumber(categoryCount(item,"map"))}</td><td>${fmtNumber(item.uniquePeerCount)}</td><td>${fmtDate(item.firstInteractionAt)}</td><td>${fmtDate(item.lastInteractionAt)}</td><td><a class="button" href="/admin/interactions/${encodeURIComponent(item.username)}/${encodeURIComponent(item.date)}${queryString({ timezone })}">Open detail</a></td></tr>`).join("") || `<tr><td colspan="13" class="empty">No interactions for the selected period and filters.</td></tr>`}</tbody></table></div>
+      <div class="pagination"><span>Page ${fmtNumber(pageNumber)} · ${fmtNumber(total)} rows</span>${pageNumber > 1 ? `<a class="button" href="/admin/interactions${queryString({ from,to,username,eventType,eventCategory,timezone,page:pageNumber-1 })}">Previous</a>` : ""}${pageNumber*25 < total ? `<a class="button" href="/admin/interactions${queryString({ from,to,username,eventType,eventCategory,timezone,page:pageNumber+1 })}">Next</a>` : ""}</div>
     </section>`));
   } catch (error) {
     res.send(page(req, "Interactions", adminApiError(error)));
+  }
+});
+
+app.get("/admin/interactions/export.csv", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  try {
+    const response = await campusApiRaw(`/interactions/daily/export.csv${queryString({
+      from: req.query.from,
+      to: req.query.to,
+      username: req.query.username,
+      eventType: req.query.eventType,
+      eventCategory: req.query.eventCategory,
+      timezone: req.query.timezone || reportTimezone()
+    })}`);
+    res.setHeader("content-type", response.headers.get("content-type") || "text/csv; charset=utf-8");
+    res.setHeader("content-disposition", response.headers.get("content-disposition") || 'attachment; filename="daily-user-interactions.csv"');
+    res.send(Buffer.from(await response.arrayBuffer()));
+  } catch (error) {
+    res.status(502).send(page(req, "Interaction export", adminApiError(error)));
+  }
+});
+
+app.get("/admin/interactions/:username/:date", requireRoles("CAMPUS_ADMIN", "USER_MANAGER"), async (req, res) => {
+  try {
+    const timezone = String(req.query.timezone || reportTimezone());
+    const data = await campusApi(`/interactions/users/${encodeURIComponent(req.params.username)}/days/${encodeURIComponent(req.params.date)}${queryString({ timezone })}`);
+    const report = data.report;
+    res.send(page(req, `Interactions · ${report.username}`, `<section class="card"><div class="section-heading"><div><p class="eyebrow">${h(report.date)} · ${h(report.timezone)}</p><h2>${h(report.username)}</h2><p>${h(report.displayName || "Gateway player")} · ${fmtNumber(report.totalInteractions)} interactions performed</p></div><a class="button" href="/admin/interactions${queryString({ username: report.username, from: report.date, to: report.date, timezone })}">Back to report</a></div><div class="summary-grid">${(report.categories || []).map((item) => `<article><small>${h(item.category)}</small><strong>${fmtNumber(item.count)}</strong><span>interactions</span></article>`).join("")}<article><small>Unique peers</small><strong>${fmtNumber(report.uniquePeerCount)}</strong><span>distinct targets</span></article></div><h2>Interaction types</h2><div class="table-wrap"><table><thead><tr><th>Type</th><th>Category</th><th>Count</th><th>Unique targets</th></tr></thead><tbody>${(report.types || []).map((item) => `<tr><td><code>${h(item.eventType)}</code></td><td>${badge(item.eventCategory)}</td><td>${fmtNumber(item.count)}</td><td>${fmtNumber(item.uniqueTargetCount)}</td></tr>`).join("")}</tbody></table></div><h2 class="section-title-spaced">Chronological events</h2><div class="interaction-timeline">${(data.events || []).slice().reverse().map((event) => `<article class="activity"><strong>${h(event.eventType)}</strong><span>${fmtDate(event.occurredAt)} · target: ${h(event.targetUsername || "—")} · ${h(event.roomName || event.roomId || event.mapSlug || event.world || "No room context")}</span></article>`).join("") || `<p class="muted">No raw events available for this day.</p>`}</div></section>`));
+  } catch (error) {
+    res.status(error.status === 404 ? 404 : 200).send(page(req, "Interaction detail", adminApiError(error)));
   }
 });
 

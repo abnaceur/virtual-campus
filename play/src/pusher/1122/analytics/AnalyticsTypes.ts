@@ -78,14 +78,20 @@ export type CampusInteractionEvent = {
     eventType: string;
     eventCategory: string;
     actorUserUuid?: string;
+    actorUsername?: string;
     actorDisplayName?: string;
     targetUserUuid?: string;
+    targetUsername?: string;
     targetDisplayName?: string;
     roomId?: string;
     roomName?: string;
     world?: string;
     spaceName?: string;
     groupId?: string;
+    campusMapId?: number;
+    mapSlug?: string;
+    cursusId?: number;
+    cursusSessionId?: number;
     position?: { x: number; y: number };
     metadata?: Record<string, unknown>;
     occurredAt: Date;
@@ -164,7 +170,30 @@ export type UserAttendanceDayDetail = {
     maps: Array<{ campusMapId?: number; mapSlug?: string; mapName?: string; connectedSeconds: number }>;
     cursusSessions: Array<{ cursusSessionId?: number; cursusSessionName?: string; connectedSeconds: number }>;
     interactionCount: number;
+    interactionBreakdown: Array<{ eventType: string; eventCategory: string; count: number }>;
+    uniquePeerCount: number;
     hasOpenSession: boolean;
+};
+
+export type UserDailyInteractionReport = {
+    date: string;
+    timezone: string;
+    userUuid: string;
+    username: string;
+    displayName?: string;
+    cursusSessionId?: number;
+    cursusSessionName?: string;
+    totalInteractions: number;
+    categories: Array<{ category: string; count: number }>;
+    types: Array<{
+        eventType: string;
+        eventCategory: string;
+        count: number;
+        uniqueTargetCount: number;
+    }>;
+    uniquePeerCount: number;
+    firstInteractionAt?: Date;
+    lastInteractionAt?: Date;
 };
 
 export type MapAttendanceSummary = {
