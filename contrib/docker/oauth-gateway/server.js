@@ -44,7 +44,7 @@ function environmentConfig() {
     token_url: process.env.OAUTH_TOKEN_URL || `${providerBaseUrl}/v1/oauth/token`,
     user_info_url: process.env.OAUTH_USERINFO_URL || `${providerBaseUrl}/v1/oauth/userinfo`,
     redirect_uri: process.env.OAUTH_REDIRECT_URI || derivedRedirectUri(),
-    scopes: process.env.OAUTH_SCOPES || "openid profile email",
+    scopes: process.env.OAUTH_SCOPES || "openid profile email cursus",
     public_domain: process.env.DOMAIN || "play.1122.ae",
     session_secret: process.env.SESSION_SECRET || "change-this-oauth-session-secret",
     session_domain: process.env.SESSION_DOMAIN || ".1122.ae",
@@ -239,6 +239,10 @@ app.get("/auth/verify", (req, res) => {
   if (!req.session.user_data) {
     const original = req.get("x-forwarded-uri") || "/";
     return res.redirect(302, publicUrl(current, `/auth/login-page?redirect=${encodeURIComponent(original)}`));
+  }
+  if (req.session.oauth_config_fingerprint !== oauthConfigFingerprint(current)) {
+    const original = req.get("x-forwarded-uri") || "/";
+    return req.session.destroy(() => res.redirect(302, publicUrl(current, `/auth/login-page?redirect=${encodeURIComponent(original)}`)));
   }
   if (req.session.user_status === "blocked" || req.session.user_status === "inactive") return res.status(403).send(brandedPage("Access blocked", `<h1>Campus access unavailable</h1><p class="error">Your 1122 Virtual Campus account is not active. Contact an administrator.</p>`));
   const user = req.session.user_data;
@@ -438,6 +442,7 @@ app.get("/oauth/callback", async (req, res) => {
       if (error) return oauthFailure(req, res, "session_regenerate_failed", "Authentication succeeded, but the campus session could not be created.", { message: error.message });
       req.session.user_data = sessionUser;
       req.session.user_status = userStatus;
+      req.session.oauth_config_fingerprint = oauthConfigFingerprint(current);
       req.session.save((saveError) => {
         if (saveError) return oauthFailure(req, res, "session_save_failed", "Authentication succeeded, but the campus session could not be saved.", { message: saveError.message });
         return res.redirect(publicUrl(current, safeRelativeRedirect(pending.redirect)));

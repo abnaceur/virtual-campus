@@ -102,6 +102,7 @@ export class FrontController extends BaseHttpController {
 
     private async redirectToStartRoom(req: Request, res: Response): Promise<void> {
         debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+        res.set("Cache-Control", "no-store");
 
         if (ADMIN_API_URL) {
             try {
@@ -115,6 +116,7 @@ export class FrontController extends BaseHttpController {
                         "X-User-Cursus-ID": req.header("X-User-Cursus-ID") ?? "",
                         "X-User-Cursus-Session-ID": req.header("X-User-Cursus-Session-ID") ?? "",
                         "X-User-Cursus-Role": req.header("X-User-Cursus-Role") ?? "",
+                        "X-User-Authenticated": req.header("X-User-ID") ? "true" : "false",
                     },
                     params: {
                         playUri: this.getFullUrl(req),
@@ -142,7 +144,12 @@ export class FrontController extends BaseHttpController {
                     this.displayMapSelector(req, res, data.maps);
                     return;
                 }
-                if (response.status === 503 || data?.error === "CAMPUS_MAP_UNAVAILABLE") {
+                if (
+                    response.status === 409 ||
+                    response.status === 503 ||
+                    data?.error === "CAMPUS_MAP_UNAVAILABLE" ||
+                    data?.error === "CURSUS_SESSION_REQUIRED"
+                ) {
                     this.displayMapUnavailable(res);
                     return;
                 }
@@ -366,6 +373,7 @@ export class FrontController extends BaseHttpController {
             "X-User-Cursus-ID": req.header("X-User-Cursus-ID") ?? "",
             "X-User-Cursus-Session-ID": req.header("X-User-Cursus-Session-ID") ?? "",
             "X-User-Cursus-Role": req.header("X-User-Cursus-Role") ?? "",
+            "X-User-Authenticated": req.header("X-User-ID") ? "true" : "false",
         };
     }
 

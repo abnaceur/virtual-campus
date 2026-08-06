@@ -23,31 +23,25 @@ module.exports = function seedDefaultMap(db) {
   const activeDefault = db.prepare(
     "SELECT id FROM maps WHERE is_default = 1 AND status = 'active' AND deleted_at IS NULL LIMIT 1"
   ).get();
-  const makeDefault = !activeDefault || activeDefault.id === existing?.id;
+  const makeDefault = !activeDefault;
 
   const seed = db.transaction(() => {
-    if (makeDefault) db.prepare("UPDATE maps SET is_default = 0 WHERE is_default = 1").run();
-
     let mapId;
+    let created = false;
     if (existing) {
-      db.prepare(`UPDATE maps
-        SET name = ?, url = ?, play_path = ?, map_type = 'remote_map_url', map_url = ?,
-            status = 'active', authentication_mandatory = 1, is_default = ?,
-            description = ?, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?`)
-        .run("1122 Campus", mapUrl, playPath, mapUrl, makeDefault ? 1 : 0,
-          "Main 1122 virtual campus map", existing.id);
       mapId = existing.id;
     } else {
+      if (makeDefault) db.prepare("UPDATE maps SET is_default = 0 WHERE is_default = 1").run();
       mapId = db.prepare(`INSERT INTO maps
         (name, slug, url, play_path, map_type, map_url, description, authentication_mandatory, is_default, status, priority)
         VALUES (?, ?, ?, ?, 'remote_map_url', ?, ?, 1, ?, 'active', 10)`)
         .run("1122 Campus", DEFAULT_MAP_SLUG, mapUrl, playPath, mapUrl,
           "Main 1122 virtual campus map", makeDefault ? 1 : 0).lastInsertRowid;
+      created = true;
     }
 
     const startRoom = db.prepare("SELECT value FROM settings WHERE key = 'START_ROOM_URL'").get();
-    if (makeDefault || !startRoom || LEGACY_START_ROOM_URLS.has(startRoom.value)) {
+    if (created || !startRoom || LEGACY_START_ROOM_URLS.has(startRoom.value)) {
       db.prepare(`INSERT INTO settings (key, value, type, category)
         VALUES ('START_ROOM_URL', ?, 'string', 'maps')
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`)

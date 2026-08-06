@@ -54,6 +54,7 @@ export class MapController extends BaseHttpController {
          */
         this.app.get("/map", async (req: Request, res: Response) => {
             debug(`MapController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+            res.set("Cache-Control", "no-store");
             const query = validateQuery(
                 req,
                 res,
@@ -70,7 +71,12 @@ export class MapController extends BaseHttpController {
                 let mapDetails = await adminService.fetchMapDetails(
                     query.playUri,
                     query.authToken,
-                    req.header("accept-language")
+                    req.header("accept-language"),
+                    {
+                        userId: req.header("x-user-id"),
+                        cursusSessionId: req.header("x-user-cursus-session-id"),
+                        authenticated: Boolean(req.header("x-user-id")),
+                    }
                 );
 
                 const mapDetailsParsed = isMapDetailsData.safeParse(mapDetails);

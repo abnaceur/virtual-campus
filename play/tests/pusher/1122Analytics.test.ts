@@ -885,6 +885,112 @@ describe("1122 virtual campus analytics", () => {
         expect(tagUpdateSpy).toHaveBeenLastCalledWith("staff-visual-user", "staff", false);
     });
 
+    it("persists a visual tag and updates an active user and room observers without reconnecting", async () => {
+        const { userTagService } = await import("../../src/pusher/1122/tags/UserTagService");
+        const { socketManager } = await import("../../src/pusher/services/SocketManager");
+
+        const activeUser = makeSocket({
+            userUuid: "live-tag-user",
+            userId: 43,
+            tags: ["student"],
+        });
+        const observer = makeSocket({
+            userUuid: "live-tag-observer",
+            userId: 44,
+            tags: ["student"],
+        });
+
+        (socketManager as unknown as { rooms: Map<string, { getListeners: () => Set<unknown> }> }).rooms = new Map([
+            [
+                "room-1",
+                {
+                    getListeners: () => new Set([activeUser.socket, observer.socket]),
+                },
+            ],
+        ]);
+
+        await userTagService.assignTag("live-tag-user", "staff", "admin-user");
+
+        await expect(userTagService.getEffectiveTags("live-tag-user", ["student"])).resolves.toEqual([
+            "staff",
+            "student",
+        ]);
+        expect(activeUser.data.tags).toEqual(["student", "staff"]);
+        expect(activeUser.emitted).toContainEqual({
+            message: {
+                $case: "playerTagsUpdatedMessage",
+                playerTagsUpdatedMessage: { tags: ["student", "staff"] },
+            },
+        });
+
+        const visualUpdates = observer.emitted.filter(
+            (payload) =>
+                payload.message?.$case === "playerDetailsUpdatedMessage" &&
+                payload.message.playerDetailsUpdatedMessage.details?.setVariable?.name === VISUAL_TAG_PLAYER_VARIABLE
+        );
+        expect(visualUpdates).toHaveLength(1);
+        const visualUpdate = visualUpdates[0]?.message;
+        if (!visualUpdate || visualUpdate.$case !== "playerDetailsUpdatedMessage") {
+            throw new Error("Expected visual tag update for active user");
+        }
+        expect(visualUpdate.playerDetailsUpdatedMessage.userId).toBe(43);
+        expect(JSON.parse(visualUpdate.playerDetailsUpdatedMessage.details?.setVariable?.value ?? "null")).toEqual({
+            slug: "staff",
+            label: "STAFF",
+            color: "#1B6EF3",
+            textColor: "#FFFFFF",
+        });
+    });
+
+    it("restores and broadcasts a persisted visual tag when an offline user joins later", async () => {
+        const { userTagService } = await import("../../src/pusher/1122/tags/UserTagService");
+        const { socketManager } = await import("../../src/pusher/services/SocketManager");
+
+        (socketManager as unknown as { rooms: Map<string, { getListeners: () => Set<unknown> }> }).rooms = new Map();
+        await userTagService.assignTag("offline-tag-user", "staff", "admin-user");
+
+        const effectiveTags = await userTagService.getEffectiveTags("offline-tag-user", ["student"]);
+        expect(effectiveTags).toEqual(["staff", "student"]);
+
+        const joinedUser = makeSocket({
+            userUuid: "offline-tag-user",
+            userId: 45,
+            tags: effectiveTags,
+            pusherRoom: {} as never,
+        });
+        const observer = makeSocket({
+            userUuid: "offline-tag-observer",
+            userId: 46,
+            tags: ["student"],
+        });
+        (socketManager as unknown as { rooms: Map<string, { getListeners: () => Set<unknown> }> }).rooms = new Map([
+            [
+                "room-1",
+                {
+                    getListeners: () => new Set([joinedUser.socket, observer.socket]),
+                },
+            ],
+        ]);
+
+        await socketManager.emitJoinedUserVisualTagUpdate(joinedUser.data, false);
+
+        const visualUpdate = observer.emitted.find(
+            (payload) =>
+                payload.message?.$case === "playerDetailsUpdatedMessage" &&
+                payload.message.playerDetailsUpdatedMessage.details?.setVariable?.name === VISUAL_TAG_PLAYER_VARIABLE
+        )?.message;
+        if (!visualUpdate || visualUpdate.$case !== "playerDetailsUpdatedMessage") {
+            throw new Error("Expected visual tag update for joined user");
+        }
+        expect(visualUpdate.playerDetailsUpdatedMessage.userId).toBe(45);
+        expect(JSON.parse(visualUpdate.playerDetailsUpdatedMessage.details?.setVariable?.value ?? "null")).toEqual({
+            slug: "staff",
+            label: "STAFF",
+            color: "#1B6EF3",
+            textColor: "#FFFFFF",
+        });
+    });
+
     it("captures only registered deterministic interactions and excludes movement", async () => {
         const { interactionCaptureService } = await import("../../src/pusher/1122/analytics/InteractionCaptureService");
         const { analyticsRepository } = await import("../../src/pusher/1122/db/Database");

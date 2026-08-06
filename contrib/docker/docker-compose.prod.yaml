@@ -38,6 +38,7 @@ services:
       - ADMIN_SESSION_SECRET=${ADMIN_SESSION_SECRET}
       - ADMIN_ENCRYPTION_KEY=${ADMIN_ENCRYPTION_KEY}
       - ADMIN_INTERNAL_TOKEN=${ADMIN_INTERNAL_TOKEN}
+      - VC_ADMIN_API_TOKEN=${VC_ADMIN_API_TOKEN:-${ADMIN_API_TOKEN}}
       - SECRET_KEY=${SECRET_KEY}
       - MAP_STORAGE_API_TOKEN=${MAP_STORAGE_API_TOKEN:-${SECRET_KEY}}
       - DOMAIN=${DOMAIN}
@@ -50,7 +51,7 @@ services:
       - OAUTH_AUTHORIZE_API_URL=${OAUTH_AUTHORIZE_API_URL:-https://api.1122.ae/v1/oauth/authorize}
       - OAUTH_TOKEN_URL=${OAUTH_TOKEN_URL:-https://api.1122.ae/v1/oauth/token}
       - OAUTH_USERINFO_URL=${OAUTH_USERINFO_URL:-https://api.1122.ae/v1/oauth/userinfo}
-      - OAUTH_SCOPES=${OAUTH_SCOPES:-openid profile email}
+      - OAUTH_SCOPES=${OAUTH_SCOPES:-openid profile email cursus}
       - OAUTH_REDIRECT_URI=https://${DOMAIN:-play.1122.ae}/oauth/callback
       - ADMIN_SESSION_SECURE=true
       - CAMPUS_URL=https://${DOMAIN}
@@ -93,7 +94,7 @@ services:
       - OAUTH_AUTHORIZE_API_URL=${OAUTH_AUTHORIZE_API_URL:-https://api.1122.ae/v1/oauth/authorize}
       - OAUTH_TOKEN_URL=${OAUTH_TOKEN_URL:-https://api.1122.ae/v1/oauth/token}
       - OAUTH_USERINFO_URL=${OAUTH_USERINFO_URL:-https://api.1122.ae/v1/oauth/userinfo}
-      - OAUTH_SCOPES=${OAUTH_SCOPES:-openid profile email}
+      - OAUTH_SCOPES=${OAUTH_SCOPES:-openid profile email cursus}
       - OAUTH_REDIRECT_URI=https://${DOMAIN:-play.1122.ae}/oauth/callback
       - DOMAIN=${DOMAIN:-play.1122.ae}
       - SESSION_DOMAIN=${SESSION_DOMAIN:-.1122.ae}
@@ -102,7 +103,7 @@ services:
       - ADMIN_INTERNAL_URL=http://admin-space:3003
       - ADMIN_INTERNAL_TOKEN=${ADMIN_INTERNAL_TOKEN}
 
-    command: sh -c "npm install && node server.js"
+    command: sh -c "npm install && npm run prod"
 
     networks:
       - internal
@@ -134,7 +135,10 @@ services:
       - traefik.http.services.oauth-guard.loadbalancer.server.port=3002
   
   play:
-    image: thecodingmachine/workadventure-play:v1.25.1
+    build:
+      context: ../..
+      dockerfile: play/Dockerfile
+    image: 1122-virtual-campus-play:${VERSION:-local}
 
     environment:
       - SECRET_KEY=${SECRET_KEY}
@@ -155,6 +159,8 @@ services:
       - UPLOADER_URL=/uploader
       - ICON_URL=/icon
       - MAP_STORAGE_API_TOKEN=${MAP_STORAGE_API_TOKEN:-${SECRET_KEY}}
+      - ADMIN_API_URL=http://admin-space:3003
+      - ADMIN_API_TOKEN=${VC_ADMIN_API_TOKEN:-${ADMIN_API_TOKEN}}
       - VC_ADMIN_ENABLED=${VC_ADMIN_ENABLED:-true}
       - VC_ANALYTICS_ENABLED=${VC_ANALYTICS_ENABLED:-true}
       - VC_ANALYTICS_DB_URL=${VC_ANALYTICS_DB_URL:-postgres://virtual_campus_user:${VC_ANALYTICS_DB_PASSWORD:-virtual_campus_password}@virtual-campus-db:5432/virtual_campus}

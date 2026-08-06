@@ -33,6 +33,16 @@ test("seeders are idempotent and seed the required super admin", () => {
   assert.equal(map.play_path, "/_/global/maps.1122.localhost/1122-maps/map-1122-campus.json");
   assert.equal(map.is_default, 1);
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='START_ROOM_URL'").get().value, map.play_path);
+
+  const customMapUrl = "https://maps.example.test/custom-campus.json";
+  const customPlayPath = "/_/global/maps.example.test/custom-campus.json";
+  db.prepare("UPDATE maps SET url=?, play_path=?, map_url=? WHERE id=?").run(customMapUrl, customPlayPath, customMapUrl, map.id);
+  db.prepare("UPDATE settings SET value=? WHERE key='START_ROOM_URL'").run(customPlayPath);
+  seedMap(db);
+  const reseededMap = db.prepare("SELECT * FROM maps WHERE id=?").get(map.id);
+  assert.equal(reseededMap.map_url, customMapUrl);
+  assert.equal(reseededMap.play_path, customPlayPath);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='START_ROOM_URL'").get().value, customPlayPath);
 });
 
 test("secret encryption round-trips and runtime OAuth export masks nothing needed by guard", () => {
@@ -45,6 +55,7 @@ test("secret encryption round-trips and runtime OAuth export masks nothing neede
   assert.equal(runtime.enabled, false);
   assert.equal(runtime.environment_preset, "custom");
   assert.equal(runtime.token_endpoint_auth_method, "client_secret_post");
+  assert.match(runtime.scopes, /(?:^|\s)cursus(?:\s|$)/);
   assert.ok(runtime.session_secret);
   assert.equal(fs.statSync(process.env.OAUTH_RUNTIME_CONFIG).mode & 0o777, 0o600);
   assert.equal(fs.readdirSync(directory).some((name) => name.endsWith(".tmp")), false);
@@ -349,6 +360,7 @@ test("map resolver redirects users to their assigned cursus-session map", async 
       headers: { authorization: "Bearer admin-api-test-token" }
     });
     assert.equal(root.status, 200);
+    assert.equal(root.headers.get("cache-control"), "no-store");
     assert.deepEqual(await root.json(), { redirectUrl: "https://play.1122.localhost/~/sahara-july-2026/main.wam" });
 
     const map = await fetch(`${base}/api/map?playUri=${encodeURIComponent("https://play.1122.localhost/~/sahara-july-2026/main.wam")}&primary_cursus_session_id=12`, {
@@ -363,6 +375,16 @@ test("map resolver redirects users to their assigned cursus-session map", async 
       headers: { authorization: "Bearer admin-api-test-token" }
     });
     assert.deepEqual(await fallback.json(), { redirectUrl: "https://play.1122.localhost/_/global/maps.example/default.tmj" });
+
+    const missingClaim = await fetch(`${base}/api/map?playUri=${encodeURIComponent("https://play.1122.localhost/")}`, {
+      headers: {
+        authorization: "Bearer admin-api-test-token",
+        "x-user-id": "student-without-cursus",
+        "x-user-authenticated": "true"
+      }
+    });
+    assert.equal(missingClaim.status, 409);
+    assert.equal((await missingClaim.json()).code, "CURSUS_SESSION_REQUIRED");
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
 

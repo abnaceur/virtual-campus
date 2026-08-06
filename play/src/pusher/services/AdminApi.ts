@@ -34,7 +34,7 @@ import {
     ADMIN_URL,
 } from "../enums/EnvironmentVariable";
 import { IceServer as IceServerSchema } from "./IceServer";
-import type { AdminInterface } from "./AdminInterface";
+import type { AdminInterface, MapUserContext } from "./AdminInterface";
 import { localCompanionService } from "./LocalCompanionSevice";
 import { localWokaService } from "./LocalWokaService";
 import type { AuthTokenData } from "./JWTTokenManager";
@@ -222,7 +222,8 @@ class AdminApi implements AdminInterface {
     async fetchMapDetails(
         playUri: string,
         authToken?: string,
-        locale?: string
+        locale?: string,
+        userContext?: MapUserContext
     ): Promise<MapDetailsData | RoomRedirect | ErrorApiData> {
         try {
             let userId: string | undefined = undefined;
@@ -243,10 +244,17 @@ class AdminApi implements AdminInterface {
                 }
             }
 
-            const params: { playUri: string; userId?: string; accessToken?: string } = {
+            userId = userContext?.userId || userId;
+            const params: {
+                playUri: string;
+                userId?: string;
+                accessToken?: string;
+                primary_cursus_session_id?: string;
+            } = {
                 playUri,
                 userId,
                 accessToken,
+                primary_cursus_session_id: userContext?.cursusSessionId,
             };
 
             /**
@@ -297,8 +305,15 @@ class AdminApi implements AdminInterface {
              *
              */
             const res = await axios.get<unknown, AxiosResponse<unknown>>(ADMIN_API_URL + "/api/map", {
-                headers: { Authorization: `${ADMIN_API_TOKEN}`, "Accept-Language": locale ?? "en" },
+                headers: {
+                    Authorization: `${ADMIN_API_TOKEN}`,
+                    "Accept-Language": locale ?? "en",
+                    "X-User-ID": userContext?.userId ?? "",
+                    "X-User-Cursus-Session-ID": userContext?.cursusSessionId ?? "",
+                    "X-User-Authenticated": userContext?.authenticated ? "true" : "false",
+                },
                 params,
+                validateStatus: () => true,
             });
 
             const mapDetailData = isMapDetailsData.safeParse(res.data);

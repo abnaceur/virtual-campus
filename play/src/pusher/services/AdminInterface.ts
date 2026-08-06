@@ -12,6 +12,12 @@ import type { AdminBannedData, FetchMemberDataByUuidResponse } from "./AdminApi"
 import type { ShortMapDescriptionList } from "./ShortMapDescription";
 import type { WorldChatMembersData } from "./WorldChatMembersData";
 
+export interface MapUserContext {
+    userId?: string;
+    cursusSessionId?: string;
+    authenticated?: boolean;
+}
+
 export interface AdminInterface {
     /**
      * @var playUri is url of the room
@@ -40,7 +46,8 @@ export interface AdminInterface {
     fetchMapDetails(
         playUri: string,
         authToken?: string,
-        locale?: string
+        locale?: string,
+        userContext?: MapUserContext
     ): Promise<MapDetailsData | RoomRedirect | ErrorApiData>;
 
     /**

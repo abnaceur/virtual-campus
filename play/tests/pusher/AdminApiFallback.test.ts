@@ -76,4 +76,42 @@ describe("Admin API compatibility fallbacks", () => {
         expect(response?.woka.collections.length).toBeGreaterThan(0);
         expect(response?.body.collections.length).toBeGreaterThan(0);
     });
+
+    it("forwards trusted cursus context on every map resolution request", async () => {
+        vi.resetModules();
+        setEnv();
+        const get = vi.fn(() =>
+            Promise.resolve({
+                data: { redirectUrl: "https://play.test/_/global/maps.test/new-map.json" },
+            })
+        );
+        vi.doMock("axios", () => ({
+            default: { get },
+            isAxiosError: () => false,
+        }));
+        const { adminApi } = await import("../../src/pusher/services/AdminApi");
+
+        const response = await adminApi.fetchMapDetails(
+            "https://play.test/_/global/maps.test/old-map.json",
+            undefined,
+            "en",
+            { userId: "student-9", cursusSessionId: "5", authenticated: true }
+        );
+
+        expect(response).toEqual({ redirectUrl: "https://play.test/_/global/maps.test/new-map.json" });
+        expect(get).toHaveBeenCalledWith(
+            "http://admin-space.test/api/map",
+            expect.objectContaining({
+                headers: expect.objectContaining({
+                    "X-User-ID": "student-9",
+                    "X-User-Cursus-Session-ID": "5",
+                    "X-User-Authenticated": "true",
+                }),
+                params: expect.objectContaining({
+                    userId: "student-9",
+                    primary_cursus_session_id: "5",
+                }),
+            })
+        );
+    });
 });

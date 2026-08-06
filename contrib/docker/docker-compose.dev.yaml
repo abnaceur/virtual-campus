@@ -127,7 +127,7 @@ services:
       OAUTH_CLIENT_SECRET: ${OAUTH_CLIENT_SECRET:-}
       OAUTH_TOKEN_AUTH_METHOD: ${OAUTH_TOKEN_AUTH_METHOD:-client_secret_post}
       OAUTH_REDIRECT_URI: ${OAUTH_REDIRECT_URI:-https://play.1122.localhost/oauth/callback}
-      OAUTH_SCOPES: ${OAUTH_SCOPES:-openid profile email}
+      OAUTH_SCOPES: ${OAUTH_SCOPES:-openid profile email cursus}
     depends_on:
       - admin-space
     labels:

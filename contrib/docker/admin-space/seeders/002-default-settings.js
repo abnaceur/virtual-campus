@@ -86,7 +86,11 @@ module.exports = function seedDefaultSettings(db, encrypt) {
       process.env.OAUTH_TOKEN_URL || `${providerBaseUrl}/v1/oauth/token`,
       process.env.OAUTH_USERINFO_URL || `${providerBaseUrl}/v1/oauth/userinfo`,
       redirectUri,
-      process.env.OAUTH_SCOPES || "openid profile email", publicDomain,
+      process.env.OAUTH_SCOPES || "openid profile email cursus", publicDomain,
       process.env.SESSION_DOMAIN || ".1122.ae", process.env.SESSION_SECURE === "false" ? 0 : 1, environmentPreset,
       encrypt(process.env.SESSION_SECRET || "change-this-oauth-session-secret"));
+  const oauthConfig = db.prepare("SELECT scopes FROM oauth_client_config WHERE id=1").get();
+  const oauthScopes = new Set(String(oauthConfig?.scopes || "").trim().split(/\s+/).filter(Boolean));
+  for (const requiredScope of ["openid", "profile", "email", "cursus"]) oauthScopes.add(requiredScope);
+  db.prepare("UPDATE oauth_client_config SET scopes=? WHERE id=1").run(Array.from(oauthScopes).join(" "));
 };

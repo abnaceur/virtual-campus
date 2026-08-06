@@ -198,6 +198,24 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     providerMode = "success";
   });
 
+  await t.test("an OAuth scope change invalidates existing login sessions", async () => {
+    const authorizeUrl = await startLogin();
+    const response = await callback(authorizeUrl, "scope-change-code");
+    const cookie = response.headers.get("set-cookie").split(";")[0];
+    config.scopes = `${config.scopes} cursus`;
+    writeConfig();
+
+    const verify = await fetch(`${campusBase}/auth/verify`, {
+      redirect: "manual",
+      headers: { cookie, "x-forwarded-uri": "/_/global/maps.example/old.json" }
+    });
+    assert.equal(verify.status, 302);
+    assert.match(verify.headers.get("location"), /\/auth\/login-page\?redirect=/);
+
+    config.scopes = config.scopes.replace(/\s+cursus$/, "");
+    writeConfig();
+  });
+
   await t.test("callback rejects PKCE state created under a changed OAuth config", async () => {
     const authorizeUrl = await startLogin();
     const previousTokenRequest = tokenRequest;

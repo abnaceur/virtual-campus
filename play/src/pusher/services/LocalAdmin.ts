@@ -57,7 +57,7 @@ import {
     MATRIX_DOMAIN,
 } from "../enums/EnvironmentVariable";
 import type { AdminBannedData, FetchMemberDataByUuidResponse } from "./AdminApi";
-import type { AdminInterface } from "./AdminInterface";
+import type { AdminInterface, MapUserContext } from "./AdminInterface";
 import { localWokaService } from "./LocalWokaService";
 import { MetaTagsDefaultValue } from "./MetaTagsBuilder";
 import { localCompanionService } from "./LocalCompanionSevice";
@@ -257,7 +257,8 @@ class LocalAdmin implements AdminInterface {
     fetchMapDetails(
         playUri: string,
         authToken?: string,
-        locale?: string
+        locale?: string,
+        _userContext?: MapUserContext
     ): Promise<MapDetailsData | RoomRedirect | ErrorApiData> {
         const roomUrl = new URL(playUri);
 
