@@ -1,7 +1,7 @@
 # Deployment verification record
 
 Prepared from reviewed revision `8e40320e98322f8efbcead41239c4bb5564ec1f9` on branch
-`deploy/production-1122-academy`. Deployed source revision: `fd8eb9554ca988b23f0ec02919fdc6e1de7442a3`. Runtime image pins are recorded in
+`deploy/production-1122-academy`. Deployed source revision: `dc97c9cbb870a69905936b6ddb0e18d3942a7cff`. Runtime image pins are recorded in
 [`deployed-images.json`](./deployed-images.json) and the private release lock. This is not yet an accepted production launch.
 
 ## Verified on 2026-09-28
@@ -16,7 +16,15 @@ Prepared from reviewed revision `8e40320e98322f8efbcead41239c4bb5564ec1f9` on br
 - Admin login loads in Chromium. Named SUPER_ADMIN is active, bcrypt,
   must_change_password=1. Browser login was forced to /change-password;
   the operator's required password rotation remains pending.
-- Canonical map JSON and all nine referenced tile images load over trusted HTTPS.
+- The former campus JSON was found to contain empty/invalid tile layers during
+  browser acceptance. Production now serves the complete bundled 31×51 office
+  layout, with 1122 metadata, valid layers, private Jitsi zones and preserved credits.
+  Map JSON, preview and all nine tile images load over trusted HTTPS.
+- Two isolated browser diagnostics rendered the map and saw each other through
+  production play/back websockets. Movement was observed in persistent live state:
+  (400,1360)→(607,1360) and (368,1456)→(408,1456). Diagnostic identities had no tags.
+  Their HTTP/WS requests used an internal test harness; this is not two independent
+  real Gateway logins. Diagnostic analytics rows were removed after testing.
 - HTTP redirects to HTTPS. Unauthorized analytics API returns 401; local admin paths
   redirect to login. Campus presents a branded login page and routes to the verified
   Gateway login UI at intra.1122.academy.
@@ -59,13 +67,14 @@ Prepared from reviewed revision `8e40320e98322f8efbcead41239c4bb5564ec1f9` on br
   subject 1 with the requested email. Only gateway:1 has the admin tag. A missing
   cursus claim exposed a map-resolution rejection; production now explicitly permits
   the default map for authenticated users without a cursus assignment. Runtime map
-  resolution redirects to the correct HTTPS campus URL. Operator browser rendering,
-  movement and an actual server-issued moderator JWT remain to be verified.
+  resolution redirects to the correct HTTPS campus URL. Operator browser confirmation and an actual server-issued moderator JWT from
+  the named person's session remain to be verified.
 - Two authenticated campus websocket sessions, disabled-user end-to-end denial,
   and real microphone/camera hardware testing remain pending.
 - Hostinger firewall confirmation and representative concurrent load testing.
-- Host reboot/post-reboot verification and prior-production-release rollback have
-  not been performed. This VPS had no prior production release to roll back to.
+- Host reboot/post-reboot verification and a full prior-production-release rollback
+  have not been completed. A post-boot health service is installed and enabled;
+  its durable report includes the boot ID, health states, trusted URLs and DB tables. This VPS had no prior production release to roll back to.
 - Encrypted backups were copied to /root/1122-campus-backups on 192.0.2.25 with
   checksum verification for the prior release. The latest backup includes Gateway
   settings and the moderator assignment, and passed isolated restore using its
