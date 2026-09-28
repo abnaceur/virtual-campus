@@ -68,6 +68,7 @@ services:
       OAUTH_REDIRECT_URI: https://${DOMAIN:-campus.1122.academy}/oauth/callback
       ADMIN_SESSION_SECURE: 'true'
       CAMPUS_URL: https://${DOMAIN}
+      PLAY_PUBLIC_URL: https://${DOMAIN}
       MAPS_PUBLIC_URL: https://${DOMAIN}/maps
       ALLOW_DEFAULT_MAP_WITHOUT_CURSUS: 'true'
       MAP_STORAGE_HEALTH_URL: https://${DOMAIN}/map-storage
