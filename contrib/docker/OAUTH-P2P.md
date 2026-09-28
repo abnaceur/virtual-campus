@@ -103,11 +103,11 @@ Use a production-only OAuth client; do not add local and production callbacks to
 
 | Setting | Value |
 | --- | --- |
-| Authorization URL | `https://api.1122.ae/v1/oauth/authorize` |
-| Token URL | `https://api.1122.ae/v1/oauth/token` |
-| Userinfo URL | `https://api.1122.ae/v1/oauth/userinfo` |
-| Redirect URI | `https://play.1122.ae/oauth/callback` |
-| Public/session domains | `play.1122.ae` / `.1122.ae` |
+| Authorization URL | `verified Gateway authorization endpoint` |
+| Token URL | `verified Gateway token endpoint` |
+| Userinfo URL | `verified Gateway userinfo endpoint` |
+| Redirect URI | `https://campus.1122.academy/oauth/callback` |
+| Public/session domains | `campus.1122.academy` / `campus.1122.academy` |
 
 Use a unique `SESSION_SECRET`, `ADMIN_SESSION_SECRET`, `ADMIN_ENCRYPTION_KEY`, and `ADMIN_INTERNAL_TOKEN`. Admin-managed session secret and cookie settings are reloaded from the runtime file; changing the session secret intentionally invalidates existing campus session cookies.
 

@@ -1,3 +1,4 @@
+const fixturePassword = require("node:crypto").randomBytes(24).toString("hex");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -272,6 +273,7 @@ test("analytics dashboard page renders values from the campus admin API", async 
   try {
     const app = require("../server");
     const { db } = require("../db");
+    require("../bootstrap-admin").bootstrapAdmin(db, fixturePassword);
     db.prepare("UPDATE admin_users SET must_change_password=0 WHERE email=?").run("abdeljalil@1122.academy");
     const server = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
@@ -286,7 +288,7 @@ test("analytics dashboard page renders values from the campus admin API", async 
         method: "POST",
         redirect: "manual",
         headers: { cookie: anonymousCookie, "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ _csrf: loginToken, email: "abdeljalil@1122.academy", password: "changeme_pasword", next: "/" })
+        body: new URLSearchParams({ _csrf: loginToken, email: "abdeljalil@1122.academy", password: fixturePassword, next: "/" })
       });
       const cookie = authenticated.headers.get("set-cookie").split(";")[0];
       const page = await fetch(`${base}/admin/dashboard`, { headers: { cookie } });

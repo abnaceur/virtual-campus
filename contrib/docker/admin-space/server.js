@@ -90,11 +90,11 @@ function learnerOAuthScopes(value) {
 }
 function oauthPresets() {
   const sharedBase = String(process.env.P2P_OAUTH_SHARED_BASE_URL || `http://${process.env.P2P_OAUTH_SERVICE_HOST || "p2p-gateway"}:${process.env.P2P_OAUTH_SERVICE_PORT || "3000"}`).replace(/\/$/, "");
-  const productionBase = String(process.env.P2P_OAUTH_PRODUCTION_BASE_URL || "https://api.1122.ae").replace(/\/$/, "");
+  const productionBase = String(process.env.P2P_OAUTH_PRODUCTION_BASE_URL || process.env.OAUTH_PROVIDER_BASE_URL || "").replace(/\/$/, "");
   return {
     local_host_gateway: { token_endpoint_auth_method: "client_secret_post", authorization_url: "http://host.docker.internal:3001/v1/oauth/authorize", token_url: "http://host.docker.internal:3001/v1/oauth/token", user_info_url: "http://host.docker.internal:3001/v1/oauth/userinfo", redirect_uri: "https://play.1122.localhost/oauth/callback", scopes: "openid profile email cursus", public_domain: "play.1122.localhost", session_domain: ".1122.localhost", session_secure: true },
     shared_docker: { token_endpoint_auth_method: "client_secret_post", authorization_url: `${sharedBase}/v1/oauth/authorize`, token_url: `${sharedBase}/v1/oauth/token`, user_info_url: `${sharedBase}/v1/oauth/userinfo`, redirect_uri: "https://play.1122.localhost/oauth/callback", scopes: "openid profile email cursus", public_domain: "play.1122.localhost", session_domain: ".1122.localhost", session_secure: true },
-    production: { token_endpoint_auth_method: "client_secret_post", authorization_url: `${productionBase}/v1/oauth/authorize`, token_url: `${productionBase}/v1/oauth/token`, user_info_url: `${productionBase}/v1/oauth/userinfo`, redirect_uri: "https://play.1122.ae/oauth/callback", scopes: "openid profile email cursus", public_domain: "play.1122.ae", session_domain: ".1122.ae", session_secure: true }
+    production: { token_endpoint_auth_method: "client_secret_post", authorization_url: `${productionBase}/v1/oauth/authorize`, token_url: `${productionBase}/v1/oauth/token`, user_info_url: `${productionBase}/v1/oauth/userinfo`, redirect_uri: "https://campus.1122.academy/oauth/callback", scopes: "openid profile email cursus", public_domain: "campus.1122.academy", session_domain: "campus.1122.academy", session_secure: true }
   };
 }
 const campusAdminApiBase = String(process.env.PLAY_ADMIN_API_URL || "http://play:3000/api/1122/admin").replace(/\/$/, "");
@@ -1659,7 +1659,7 @@ function mapForm(req, map = null) {
       <div class="form-grid"><label class="span-2">Play path<input name="play_path" value="${value("play_path", map?.url || "")}" placeholder="/~/sahara-july-2026/main.wam" required><small class="field-help">The campus route used to open this map.</small></label><label>Map type<select name="map_type">${["remote_map_url", "tmj", "wam", "room_redirect"].map((type) => `<option value="${type}"${selected(map?.map_type || "remote_map_url", type)}>${type}</option>`).join("")}</select></label>${editing ? `<label>Status<select name="status">${["draft", "active", "archived", "inactive"].map((status) => `<option${selected(map.status, status)}>${status}</option>`).join("")}</select></label>` : ""}</div>
     </fieldset>
     <fieldset><legend>Map resources</legend>
-      <div class="form-grid"><label>Map URL<input type="url" name="map_url" value="${value("map_url", map?.url || "")}" placeholder="https://maps.1122.ae/sahara/main.tmj"></label><label>WAM URL<input type="url" name="wam_url" value="${value("wam_url")}" placeholder="https://maps.1122.ae/sahara/main.wam"></label></div>
+      <div class="form-grid"><label>Map URL<input type="url" name="map_url" value="${value("map_url", map?.url || "")}" placeholder="https://campus.1122.academy/maps/sahara/main.tmj"></label><label>WAM URL<input type="url" name="wam_url" value="${value("wam_url")}" placeholder="https://campus.1122.academy/maps/sahara/main.wam"></label></div>
     </fieldset>
     <fieldset><legend>Availability</legend>
       <div class="check-grid"><label class="check"><input type="checkbox" name="authentication_mandatory"${editing ? checked(map.authentication_mandatory) : " checked"}> Authentication mandatory</label><label class="check"><input type="checkbox" name="is_default"${editing ? checked(map.is_default) : ""}> Default start room</label></div>

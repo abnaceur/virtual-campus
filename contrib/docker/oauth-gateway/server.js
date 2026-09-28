@@ -29,11 +29,11 @@ function publicScheme() {
   return process.env.NODE_ENV === "production" ? "https" : "http";
 }
 function derivedRedirectUri() {
-  const domain = process.env.DOMAIN || process.env.PUBLIC_DOMAIN || "play.1122.ae";
+  const domain = process.env.DOMAIN || process.env.PUBLIC_DOMAIN || "campus.1122.academy";
   return `${publicScheme()}://${domain}/oauth/callback`;
 }
 function environmentConfig() {
-  const providerBaseUrl = String(process.env.OAUTH_PROVIDER_BASE_URL || "https://api.1122.ae").replace(/\/$/, "");
+  const providerBaseUrl = String(process.env.OAUTH_PROVIDER_BASE_URL || "").replace(/\/$/, "");
   const tokenAuthMethod = process.env.OAUTH_TOKEN_AUTH_METHOD || "client_secret_post";
   return {
     enabled: envBoolean(process.env.OAUTH_ENABLED, Boolean(process.env.OAUTH_CLIENT_ID || process.env.OPENID_CLIENT_ID)),
@@ -45,9 +45,9 @@ function environmentConfig() {
     user_info_url: process.env.OAUTH_USERINFO_URL || `${providerBaseUrl}/v1/oauth/userinfo`,
     redirect_uri: process.env.OAUTH_REDIRECT_URI || derivedRedirectUri(),
     scopes: process.env.OAUTH_SCOPES || "openid profile email cursus",
-    public_domain: process.env.DOMAIN || "play.1122.ae",
+    public_domain: process.env.DOMAIN || "campus.1122.academy",
     session_secret: process.env.SESSION_SECRET || "change-this-oauth-session-secret",
-    session_domain: process.env.SESSION_DOMAIN || ".1122.ae",
+    session_domain: process.env.SESSION_DOMAIN || "campus.1122.academy",
     session_secure: envBoolean(process.env.SESSION_SECURE, process.env.NODE_ENV === "production"),
     login_page_title: process.env.OAUTH_LOGIN_TITLE || "1122 Virtual Campus",
     login_button_label: process.env.OAUTH_LOGIN_BUTTON || "Login with 1122 Intranet"

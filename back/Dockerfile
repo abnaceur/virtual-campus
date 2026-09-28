@@ -1,5 +1,5 @@
 # protobuf build
-FROM --platform=$BUILDPLATFORM node:22.16-bullseye-slim AS proto-builder
+FROM --platform=$BUILDPLATFORM node:22.16-bookworm-slim@sha256:048ed02c5fd52e86fda6fbd2f6a76cf0d4492fd6c6fee9e2c463ed5108da0e34 AS proto-builder
 WORKDIR /usr/src
 COPY messages/package-lock.json messages/package.json ./
 RUN npm ci
@@ -8,10 +8,10 @@ COPY libs ./../libs
 RUN npm run tag-version && npm run ts-proto
 
 # final production image
-FROM node:22.16-bullseye-slim
+FROM node:22.16-bookworm-slim@sha256:048ed02c5fd52e86fda6fbd2f6a76cf0d4492fd6c6fee9e2c463ed5108da0e34
 EXPOSE 8080 50051
 WORKDIR /usr/src
-RUN apt-get update && apt-get install -y git curl
+RUN apt-get update && apt-get install -y --no-install-recommends git curl
 COPY package.json package-lock.json ./
 COPY back/package.json back/package.json
 COPY libs/messages/package.json libs/messages/package.json

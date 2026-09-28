@@ -3,7 +3,7 @@
 # When the issue above is closed, we can move back messages building inside Dockerfile
 
 # protobuf build
-FROM --platform=$BUILDPLATFORM node:22.15-bullseye-slim AS proto-builder
+FROM --platform=$BUILDPLATFORM node:22.16-bookworm-slim@sha256:048ed02c5fd52e86fda6fbd2f6a76cf0d4492fd6c6fee9e2c463ed5108da0e34 AS proto-builder
 WORKDIR /usr/src
 COPY messages/package-lock.json messages/package.json ./
 RUN npm ci
@@ -12,12 +12,12 @@ COPY libs ./../libs
 RUN npm run tag-version && npm run ts-proto
 
 # typescript build
-FROM --platform=$BUILDPLATFORM node:22.15-bullseye-slim AS builder
+FROM --platform=$BUILDPLATFORM node:22.16-bookworm-slim@sha256:048ed02c5fd52e86fda6fbd2f6a76cf0d4492fd6c6fee9e2c463ed5108da0e34 AS builder
 EXPOSE 3000 50053
 WORKDIR /usr/src
 ENV STORAGE_DIRECTORY=/maps
 RUN mkdir /maps && chown node:node /maps
-RUN apt-get update && apt-get install -y git curl
+RUN apt-get update && apt-get install -y --no-install-recommends git curl
 COPY package.json package-lock.json ./
 COPY map-storage/package.json map-storage/package.json
 COPY libs/messages/package.json libs/messages/package.json
@@ -33,12 +33,12 @@ COPY --chown=node:node map-storage map-storage
 RUN cd map-storage && npm run front:build
 
 # final production image
-FROM node:22.15-bullseye-slim
+FROM node:22.16-bookworm-slim@sha256:048ed02c5fd52e86fda6fbd2f6a76cf0d4492fd6c6fee9e2c463ed5108da0e34
 EXPOSE 3000 50053
 WORKDIR /usr/src
 ENV STORAGE_DIRECTORY=/maps
 RUN mkdir /maps && chown node:node /maps
-RUN apt-get update && apt-get install -y git curl
+RUN apt-get update && apt-get install -y --no-install-recommends git curl
 COPY package.json package-lock.json ./
 COPY map-storage/package.json map-storage/package.json
 COPY libs/messages/package.json libs/messages/package.json

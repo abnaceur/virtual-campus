@@ -27,3 +27,11 @@ synapse/media_store/*
 
 .vscode/settings.json
 play/src/i18n/ko-KR/*.backup
+
+# Production state and secrets
+contrib/docker/.env.production
+contrib/docker/production/releases/
+contrib/docker/letsencrypt/
+*.age
+contrib/docker/oauth-gateway/.env.*
+__pycache__/

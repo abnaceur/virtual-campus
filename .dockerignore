@@ -5,3 +5,11 @@
 /libs/messages/src/ts-proto-generated/**
 /play/src/messages/generated/**
 /back/src/messages/generated/**
+
+**/.env*
+**/*.sqlite*
+**/letsencrypt/**
+contrib/docker/admin-space/runtime/**
+contrib/docker/admin-space/data/**
+**/*.pem
+**/*.key

@@ -84,7 +84,7 @@ Port `80` stays enabled only to redirect local HTTP requests to HTTPS.
 The Admin Space has its own local authentication and never redirects administrators to 1122 Intranet. The idempotent development/production seeder creates:
 
 - email: `abdeljalil@1122.academy`
-- temporary password: `changeme_pasword`
+- password: set explicitly with the non-echoing `scripts/production-admin.sh` bootstrap command
 - role: `SUPER_ADMIN`
 
 The account must set a new password on first login.

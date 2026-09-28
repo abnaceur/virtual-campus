@@ -1,3 +1,4 @@
+const fixturePassword = require("node:crypto").randomBytes(24).toString("hex");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -16,7 +17,11 @@ test("database contains all required admin tables", () => {
   for (const name of ["admin_users", "campus_users", "oauth_client_config", "maps", "settings", "audit_logs"]) assert.ok(names.includes(name));
 });
 
-test("seeders are idempotent and seed the required super admin", () => {
+test("explicit bootstrap creates and rotates admin; restarts preserve credentials", () => {
+  const { bootstrapAdmin } = require("../bootstrap-admin");
+  assert.equal(db.prepare("SELECT COUNT(*) count FROM admin_users").get().count, 0);
+  const password = require("node:crypto").randomBytes(24).toString("hex");
+  bootstrapAdmin(db, password);
   const seedAdmin = require("../seeders/001-default-admin");
   const seedSettings = require("../seeders/002-default-settings");
   const seedMap = require("../seeders/003-default-map");
@@ -26,8 +31,23 @@ test("seeders are idempotent and seed the required super admin", () => {
   const map = db.prepare("SELECT * FROM maps WHERE slug=?").get("1122-campus");
   assert.equal(admin.role, "SUPER_ADMIN");
   assert.equal(admin.must_change_password, 1);
-  assert.ok(bcrypt.compareSync("changeme_pasword", admin.password_hash));
+  assert.ok(bcrypt.compareSync(password, admin.password_hash));
   assert.equal(db.prepare("SELECT COUNT(*) count FROM admin_users").get().count, 1);
+  assert.equal(db.prepare("SELECT password_hash FROM admin_users").get().password_hash, admin.password_hash);
+  db.prepare("UPDATE admin_users SET role='VIEWER', status='disabled', must_change_password=0").run();
+  const rotated = require("node:crypto").randomBytes(24).toString("hex");
+  db.prepare("INSERT INTO admin_sessions VALUES (?, ?, ?)").run("old-session", "{}", Date.now()+60000);
+  bootstrapAdmin(db, rotated);
+  assert.equal(db.prepare("SELECT COUNT(*) count FROM admin_sessions").get().count, 0);
+  const updated = db.prepare("SELECT * FROM admin_users").get();
+  assert.equal(updated.role, "SUPER_ADMIN");
+  assert.equal(updated.status, "active");
+  assert.equal(updated.must_change_password, 1);
+  assert.ok(bcrypt.compareSync(rotated, updated.password_hash));
+  assert.ok(!bcrypt.compareSync(password, updated.password_hash));
+  assert.throws(() => bootstrapAdmin(db, "short"));
+  assert.throws(() => bootstrapAdmin(db, "x".repeat(73)));
+
   assert.equal(db.prepare("SELECT COUNT(*) count FROM maps WHERE slug='1122-campus'").get().count, 1);
   assert.equal(map.map_url, "https://maps.1122.localhost/1122-maps/map-1122-campus.json");
   assert.equal(map.play_path, "/_/global/maps.1122.localhost/1122-maps/map-1122-campus.json");
@@ -190,7 +210,8 @@ test("Gateway synchronization upserts and archives inside a snapshot transaction
   assert.equal(db.prepare("SELECT status FROM gateway_cursus_session_cache WHERE gateway_cursus_session_id=12").get().status, "active");
 });
 
-test("seeded admin signs in locally and is forced to replace the temporary password", async () => {
+test("bootstrapped admin signs in locally and must change password", async () => {
+  require("../bootstrap-admin").bootstrapAdmin(db, fixturePassword);
   process.env.ADMIN_SESSION_SECURE = "false";
   process.env.ADMIN_SESSION_SECRET = "test-session-secret";
   const app = require("../server");
@@ -206,7 +227,7 @@ test("seeded admin signs in locally and is forced to replace the temporary passw
     const cookie = login.headers.get("set-cookie").split(";")[0];
     const response = await fetch(`${base}/login`, {
       method: "POST", redirect: "manual", headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ _csrf: token, email: "abdeljalil@1122.academy", password: "changeme_pasword", next: "/" })
+      body: new URLSearchParams({ _csrf: token, email: "abdeljalil@1122.academy", password: fixturePassword, next: "/" })
     });
     assert.equal(response.status, 302);
     assert.equal(response.headers.get("location"), "/");
@@ -233,7 +254,7 @@ test("OAuth save preserves a blank secret and blocks a client ID change without 
     const anonymousCookie = login.headers.get("set-cookie").split(";")[0];
     const authenticated = await fetch(`${base}/login`, {
       method: "POST", redirect: "manual", headers: { cookie: anonymousCookie, "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ _csrf: loginToken, email: "abdeljalil@1122.academy", password: "changeme_pasword", next: "/" })
+      body: new URLSearchParams({ _csrf: loginToken, email: "abdeljalil@1122.academy", password: fixturePassword, next: "/" })
     });
     const cookie = authenticated.headers.get("set-cookie").split(";")[0];
     const oauthPage = await fetch(`${base}/oauth`, { headers: { cookie } });
@@ -294,7 +315,7 @@ test("analytics settings page saves persisted values and shows export block", as
       method: "POST",
       redirect: "manual",
       headers: { cookie: anonymousCookie, "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ _csrf: loginToken, email: "abdeljalil@1122.academy", password: "changeme_pasword", next: "/" })
+      body: new URLSearchParams({ _csrf: loginToken, email: "abdeljalil@1122.academy", password: fixturePassword, next: "/" })
     });
     const cookie = authenticated.headers.get("set-cookie").split(";")[0];
 
@@ -571,4 +592,20 @@ test("map deletion archives assignments and protects the only default map", () =
   assert.equal(db.prepare("SELECT deleted_at IS NOT NULL deleted FROM maps WHERE id=?").get(onlyDefault).deleted, 1);
   assert.equal(db.prepare("SELECT status FROM campus_map_cursus_sessions WHERE campus_map_id=?").get(onlyDefault).status, "archived");
   assert.equal(db.prepare("SELECT is_default FROM maps WHERE id=?").get(replacement).is_default, 1);
+});
+
+
+test("legacy default map migrates to the configured public asset host", () => {
+  const seedMap = require("../seeders/003-default-map");
+  const previous = process.env.MAPS_PUBLIC_URL;
+  process.env.MAPS_PUBLIC_URL = "https://campus.1122.academy/maps";
+  db.prepare("UPDATE maps SET url=?,map_url=?,play_path=? WHERE slug='1122-campus'")
+    .run("https://maps.1122.ae/1122-maps/map-1122-campus.json", "https://maps.1122.ae/1122-maps/map-1122-campus.json", "/_/global/maps.1122.ae/1122-maps/map-1122-campus.json");
+  db.prepare("UPDATE settings SET value=? WHERE key='START_ROOM_URL'")
+    .run("/_/global/maps.1122.ae/1122-maps/map-1122-campus.json");
+  seedMap(db);
+  const map = db.prepare("SELECT * FROM maps WHERE slug='1122-campus'").get();
+  assert.equal(map.map_url, "https://campus.1122.academy/maps/1122-maps/map-1122-campus.json");
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='START_ROOM_URL'").get().value, map.play_path);
+  if (previous === undefined) delete process.env.MAPS_PUBLIC_URL; else process.env.MAPS_PUBLIC_URL = previous;
 });

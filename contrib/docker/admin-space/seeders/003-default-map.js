@@ -1,13 +1,14 @@
 const DEFAULT_MAP_SLUG = "1122-campus";
 const DEFAULT_MAP_FILENAME = "map-1122-campus.json";
 const LEGACY_START_ROOM_URLS = new Set([
+  "/_/global/maps.1122.ae/1122-maps/map-1122-campus.json",
   "/_/global/maps.1122.ae/starter/map.json",
   "/_/global/maps.1122.localhost/starter/map.json",
   "/_/global/workadventure.github.io/map-starter-kit/office.tmj"
 ]);
 
 function defaultMapUrl() {
-  const baseUrl = String(process.env.MAPS_PUBLIC_URL || "https://maps.1122.ae").replace(/\/$/, "");
+  const baseUrl = String(process.env.MAPS_PUBLIC_URL || "https://campus.1122.academy/maps").replace(/\/$/, "");
   return `${baseUrl}/1122-maps/${DEFAULT_MAP_FILENAME}`;
 }
 
@@ -30,6 +31,11 @@ module.exports = function seedDefaultMap(db) {
     let created = false;
     if (existing) {
       mapId = existing.id;
+      if (existing.map_url === "https://maps.1122.ae/1122-maps/map-1122-campus.json" ||
+          existing.url === "https://maps.1122.ae/1122-maps/map-1122-campus.json") {
+        db.prepare("UPDATE maps SET url=?, map_url=?, play_path=? WHERE id=?")
+          .run(mapUrl, mapUrl, playPath, mapId);
+      }
     } else {
       if (makeDefault) db.prepare("UPDATE maps SET is_default = 0 WHERE is_default = 1").run();
       mapId = db.prepare(`INSERT INTO maps

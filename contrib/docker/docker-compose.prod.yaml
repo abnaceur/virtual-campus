@@ -1,305 +1,629 @@
-version: "3.6"
+# Production only. Read production/README.md before deployment.
 services:
   reverse-proxy:
-    image: traefik:v3.6.1
+    image: traefik:v3.6.1@sha256:fd5932c796f7e2db9fd6bff485ef693d53797f0ee8ad03dc68aa424ea6f21958
     command:
-      - --log.level=DEBUG
-      - --providers.docker
-      - --providers.docker.exposedbydefault=false
-      - --entryPoints.web.address=:80
-      - --entrypoints.web.http.redirections.entryPoint.to=websecure
-      - --entrypoints.web.http.redirections.entryPoint.scheme=https
-      - --entryPoints.websecure.address=:443
-      - --entryPoints.grpc.address=:50051
-      - --certificatesresolvers.myresolver.acme.email=${ACME_EMAIL}
-      - --certificatesresolvers.myresolver.acme.storage=/letsencrypt/acme.json
-      - --certificatesresolvers.myresolver.acme.httpchallenge.entrypoint=web
+    - --log.level=INFO
+    - --providers.docker
+    - --providers.docker.exposedbydefault=false
+    - --entryPoints.web.address=:80
+    - --entrypoints.web.http.redirections.entryPoint.to=websecure
+    - --entrypoints.web.http.redirections.entryPoint.scheme=https
+    - --entryPoints.websecure.address=:443
+    - --certificatesresolvers.myresolver.acme.email=${ACME_EMAIL}
+    - --certificatesresolvers.myresolver.acme.storage=/letsencrypt/acme.json
+    - --certificatesresolvers.myresolver.acme.httpchallenge.entrypoint=web
     ports:
-      - "80:80"
-      - "443:443"
-      - "50051:50051"
+    - 80:80
+    - 443:443
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./letsencrypt:/letsencrypt
+    - /var/run/docker.sock:/var/run/docker.sock:ro
+    - ./letsencrypt:/letsencrypt
     restart: unless-stopped
     networks:
-      - internal
-
+    - internal
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
   admin-space:
     build:
       context: ./admin-space
     environment:
-      - NODE_ENV=production
-      - PORT=3003
-      - ADMIN_DB_PATH=/app/data/admin.sqlite
-      - OAUTH_RUNTIME_CONFIG=/runtime/oauth-config.json
-      - OAUTH_ENVIRONMENT_PRESET=${OAUTH_ENVIRONMENT_PRESET:-production}
-      - OAUTH_PROVIDER_BASE_URL=${OAUTH_PROVIDER_BASE_URL:-https://api.1122.ae}
-      - ADMIN_SESSION_SECRET=${ADMIN_SESSION_SECRET}
-      - ADMIN_ENCRYPTION_KEY=${ADMIN_ENCRYPTION_KEY}
-      - ADMIN_INTERNAL_TOKEN=${ADMIN_INTERNAL_TOKEN}
-      - VC_ADMIN_API_TOKEN=${VC_ADMIN_API_TOKEN:-${ADMIN_API_TOKEN}}
-      - SECRET_KEY=${SECRET_KEY}
-      - MAP_STORAGE_API_TOKEN=${MAP_STORAGE_API_TOKEN:-${SECRET_KEY}}
-      - DOMAIN=${DOMAIN}
-      - SESSION_SECRET=${SESSION_SECRET}
-      - SESSION_DOMAIN=${SESSION_DOMAIN:-.1122.ae}
-      - SESSION_SECURE=true
-      - OAUTH_CLIENT_ID=${OPENID_CLIENT_ID}
-      - OAUTH_CLIENT_SECRET=${OPENID_CLIENT_SECRET}
-      - OAUTH_TOKEN_AUTH_METHOD=${OAUTH_TOKEN_AUTH_METHOD:-client_secret_post}
-      - OAUTH_AUTHORIZE_API_URL=${OAUTH_AUTHORIZE_API_URL:-https://api.1122.ae/v1/oauth/authorize}
-      - OAUTH_TOKEN_URL=${OAUTH_TOKEN_URL:-https://api.1122.ae/v1/oauth/token}
-      - OAUTH_USERINFO_URL=${OAUTH_USERINFO_URL:-https://api.1122.ae/v1/oauth/userinfo}
-      - OAUTH_SCOPES=${OAUTH_SCOPES:-openid profile email cursus}
-      - OAUTH_REDIRECT_URI=https://${DOMAIN:-play.1122.ae}/oauth/callback
-      - ADMIN_SESSION_SECURE=true
-      - CAMPUS_URL=https://${DOMAIN}
-      - MAPS_PUBLIC_URL=${MAPS_PUBLIC_URL:-https://maps.1122.ae}
-      - MAP_STORAGE_HEALTH_URL=https://${DOMAIN}/map-storage
+      NODE_ENV: production
+      PORT: '3003'
+      ADMIN_DB_PATH: /app/data/admin.sqlite
+      OAUTH_RUNTIME_CONFIG: /runtime/oauth-config.json
+      OAUTH_ENVIRONMENT_PRESET: custom
+      OAUTH_PROVIDER_BASE_URL: ${OAUTH_PROVIDER_BASE_URL:-}
+      ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:?Required unique secret}
+      ADMIN_ENCRYPTION_KEY: ${ADMIN_ENCRYPTION_KEY:?Required unique secret}
+      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:?Required unique secret}
+      VC_ADMIN_API_TOKEN: ${VC_ADMIN_API_TOKEN:?Required unique secret}
+      SECRET_KEY: ${SECRET_KEY:?Required unique secret}
+      MAP_STORAGE_API_TOKEN: ${MAP_STORAGE_API_TOKEN:?Required unique secret}
+      DOMAIN: ${DOMAIN}
+      SESSION_SECRET: ${SESSION_SECRET:?Required unique secret}
+      SESSION_DOMAIN: ${SESSION_DOMAIN:-campus.1122.academy}
+      SESSION_SECURE: 'true'
+      OAUTH_CLIENT_ID: ${OPENID_CLIENT_ID}
+      OAUTH_CLIENT_SECRET: ${OPENID_CLIENT_SECRET}
+      OAUTH_TOKEN_AUTH_METHOD: ${OAUTH_TOKEN_AUTH_METHOD:-client_secret_post}
+      OAUTH_AUTHORIZE_API_URL: ${OAUTH_AUTHORIZE_API_URL:-}
+      OAUTH_TOKEN_URL: ${OAUTH_TOKEN_URL:-}
+      OAUTH_USERINFO_URL: ${OAUTH_USERINFO_URL:-}
+      OAUTH_SCOPES: ${OAUTH_SCOPES:-openid profile email cursus}
+      OAUTH_REDIRECT_URI: https://${DOMAIN:-campus.1122.academy}/oauth/callback
+      ADMIN_SESSION_SECURE: 'true'
+      CAMPUS_URL: https://${DOMAIN}
+      MAPS_PUBLIC_URL: https://${DOMAIN}/maps
+      MAP_STORAGE_HEALTH_URL: https://${DOMAIN}/map-storage
+      START_ROOM_URL: /_/global/${DOMAIN}/maps/1122-maps/map-1122-campus.json
+      GATEWAY_BASE_URL: ${GATEWAY_BASE_URL:-}
+      GATEWAY_TOKEN_URL: ${OAUTH_TOKEN_URL}
+      GATEWAY_CLIENT_ID: ${GATEWAY_CLIENT_ID:-}
+      GATEWAY_CLIENT_SECRET: ${GATEWAY_CLIENT_SECRET:-}
+      GATEWAY_SCOPES: cursus.read.any
+      JITSI_URL: meet.1122.academy
+      JITSI_PRIVATE_MODE: 'true'
     volumes:
-      - admin-data:/app/data
-      - oauth-runtime:/runtime
+    - admin-data:/app/data
+    - oauth-runtime:/runtime
     networks:
-      - internal
-      - web
+    - internal
     restart: unless-stopped
     labels:
-      - traefik.enable=true
-      - traefik.http.routers.admin.rule=Host(`${ADMIN_DOMAIN:-admin.1122.ae}`)
-      - traefik.http.routers.admin.entrypoints=websecure
-      - traefik.http.routers.admin.tls.certresolver=letsencrypt
-      - traefik.http.services.admin.loadbalancer.server.port=3003
-
+    - traefik.enable=true
+    - traefik.http.routers.admin.rule=Host(`${ADMIN_DOMAIN:-admin-campus.1122.academy}`)
+    - traefik.http.routers.admin.entrypoints=websecure
+    - traefik.http.routers.admin.tls.certresolver=myresolver
+    - traefik.http.services.admin.loadbalancer.server.port=3003
+    - traefik.docker.network=${COMPOSE_PROJECT_NAME:?Set existing project name}_internal
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    image: 1122-admin-space:${RELEASE_REVISION:?Set committed release SHA}
+    healthcheck:
+      test:
+      - CMD
+      - node
+      - -e
+      - require('http').get('http://localhost:3003/login',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))
+      interval: 30s
+      timeout: 5s
+      retries: 5
   oauth-guard:
-    image: node:18-alpine
-    container_name: oauth-guard
+    image: 1122-oauth-guard:${RELEASE_REVISION:?Set committed release SHA}
     working_dir: /app
-
     volumes:
-      - ./oauth-gateway:/app
-      - oauth-runtime:/runtime:ro
-
+    - oauth-runtime:/runtime:ro
     extra_hosts:
-      - "host.docker.internal:host-gateway"
-
+    - host.docker.internal:host-gateway
     environment:
-      - NODE_ENV=production
-      - PORT=3002
-      - SESSION_SECRET=${SESSION_SECRET}
-      - OAUTH_CLIENT_ID=${OPENID_CLIENT_ID}
-      - OAUTH_CLIENT_SECRET=${OPENID_CLIENT_SECRET}
-      - OAUTH_TOKEN_AUTH_METHOD=${OAUTH_TOKEN_AUTH_METHOD:-client_secret_post}
-      - OAUTH_PROVIDER_BASE_URL=${OAUTH_PROVIDER_BASE_URL:-https://api.1122.ae}
-      - OAUTH_AUTHORIZE_API_URL=${OAUTH_AUTHORIZE_API_URL:-https://api.1122.ae/v1/oauth/authorize}
-      - OAUTH_TOKEN_URL=${OAUTH_TOKEN_URL:-https://api.1122.ae/v1/oauth/token}
-      - OAUTH_USERINFO_URL=${OAUTH_USERINFO_URL:-https://api.1122.ae/v1/oauth/userinfo}
-      - OAUTH_SCOPES=${OAUTH_SCOPES:-openid profile email cursus}
-      - OAUTH_REDIRECT_URI=https://${DOMAIN:-play.1122.ae}/oauth/callback
-      - DOMAIN=${DOMAIN:-play.1122.ae}
-      - SESSION_DOMAIN=${SESSION_DOMAIN:-.1122.ae}
-      - SESSION_SECURE=true
-      - OAUTH_RUNTIME_CONFIG=/runtime/oauth-config.json
-      - ADMIN_INTERNAL_URL=http://admin-space:3003
-      - ADMIN_INTERNAL_TOKEN=${ADMIN_INTERNAL_TOKEN}
-
-    command: sh -c "npm install && npm run prod"
-
+      NODE_ENV: production
+      PORT: '3002'
+      SESSION_SECRET: ${SESSION_SECRET:?Required unique secret}
+      OAUTH_CLIENT_ID: ${OPENID_CLIENT_ID}
+      OAUTH_CLIENT_SECRET: ${OPENID_CLIENT_SECRET}
+      OAUTH_TOKEN_AUTH_METHOD: ${OAUTH_TOKEN_AUTH_METHOD:-client_secret_post}
+      OAUTH_PROVIDER_BASE_URL: ${OAUTH_PROVIDER_BASE_URL:-}
+      OAUTH_AUTHORIZE_API_URL: ${OAUTH_AUTHORIZE_API_URL:-}
+      OAUTH_TOKEN_URL: ${OAUTH_TOKEN_URL:-}
+      OAUTH_USERINFO_URL: ${OAUTH_USERINFO_URL:-}
+      OAUTH_SCOPES: ${OAUTH_SCOPES:-openid profile email cursus}
+      OAUTH_REDIRECT_URI: https://${DOMAIN:-campus.1122.academy}/oauth/callback
+      DOMAIN: ${DOMAIN:-campus.1122.academy}
+      SESSION_DOMAIN: ${SESSION_DOMAIN:-campus.1122.academy}
+      SESSION_SECURE: 'true'
+      OAUTH_RUNTIME_CONFIG: /runtime/oauth-config.json
+      ADMIN_INTERNAL_URL: http://admin-space:3003
+      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:?Required unique secret}
+      OAUTH_ENVIRONMENT_PRESET: custom
     networks:
-      - internal
-      - web
-
+    - internal
     restart: unless-stopped
-
     depends_on:
-      - admin-space
-
+    - admin-space
     labels:
-      - traefik.enable=true
-
-      # 🔓 PUBLIC FILES (NO AUTH)
-      - traefik.http.routers.oauth-public.rule=Host(`${DOMAIN:-play.1122.ae}`) && PathPrefix(`/public`)
-      - traefik.http.routers.oauth-public.entrypoints=websecure
-      - traefik.http.routers.oauth-public.tls.certresolver=letsencrypt
-      - traefik.http.routers.oauth-public.priority=100
-      - traefik.http.routers.oauth-public.service=oauth-guard
-
-      # 🔐 AUTH / LOGIN ROUTES
-      - traefik.http.routers.oauth.rule=Host(`${DOMAIN:-play.1122.ae}`) && (PathPrefix(`/auth`) || PathPrefix(`/oauth`) || PathPrefix(`/api`))
-      - traefik.http.routers.oauth.entrypoints=websecure
-      - traefik.http.routers.oauth.tls.certresolver=letsencrypt
-      - traefik.http.routers.oauth.priority=50
-      - traefik.http.routers.oauth.service=oauth-guard
-
-      # Service port
-      - traefik.http.services.oauth-guard.loadbalancer.server.port=3002
-  
+    - traefik.enable=true
+    - traefik.http.routers.oauth-public.rule=Host(`${DOMAIN:-campus.1122.academy}`) && PathPrefix(`/public`)
+    - traefik.http.routers.oauth-public.entrypoints=websecure
+    - traefik.http.routers.oauth-public.tls.certresolver=myresolver
+    - traefik.http.routers.oauth-public.priority=100
+    - traefik.http.routers.oauth-public.service=oauth-guard
+    - traefik.http.routers.oauth.rule=Host(`${DOMAIN:-campus.1122.academy}`) && (PathPrefix(`/auth`) || PathPrefix(`/oauth`) || PathPrefix(`/api`))
+    - traefik.http.routers.oauth.entrypoints=websecure
+    - traefik.http.routers.oauth.tls.certresolver=myresolver
+    - traefik.http.routers.oauth.priority=50
+    - traefik.http.routers.oauth.service=oauth-guard
+    - traefik.http.services.oauth-guard.loadbalancer.server.port=3002
+    - traefik.docker.network=${COMPOSE_PROJECT_NAME:?Set existing project name}_internal
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    build:
+      context: ./oauth-gateway
   play:
     build:
       context: ../..
       dockerfile: play/Dockerfile
-    image: 1122-virtual-campus-play:${VERSION:-local}
-
+    image: 1122-play:${RELEASE_REVISION:?Set committed release SHA}
     environment:
-      - SECRET_KEY=${SECRET_KEY}
-      - API_URL=back:50051
-      - PUSHER_URL=https://${DOMAIN}/
-      - FRONT_URL=/
-      - START_ROOM_URL=${START_ROOM_URL:-/_/global/maps.1122.ae/1122-maps/map-1122-campus.json}
-      - DISABLE_ANONYMOUS=false
-      - OPENID_SCOPE=${OPENID_SCOPE:-openid email profile cursus}
-      - OPENID_USERNAME_CLAIM=${OPENID_USERNAME_CLAIM:-git_username}
-      - OPENID_WOKA_NAME_POLICY=${OPENID_WOKA_NAME_POLICY:-openid_nickname}
-      - MAX_PER_GROUP=4
-      - JITSI_URL=${JITSI_URL}
-      - JITSI_PRIVATE_MODE=false
-      - ENABLE_MAP_EDITOR=true
-      - INTERNAL_MAP_STORAGE_URL=http://map-storage:3000
-      - PUBLIC_MAP_STORAGE_URL=https://${DOMAIN}/map-storage
-      - UPLOADER_URL=/uploader
-      - ICON_URL=/icon
-      - MAP_STORAGE_API_TOKEN=${MAP_STORAGE_API_TOKEN:-${SECRET_KEY}}
-      - ADMIN_API_URL=http://admin-space:3003
-      - ADMIN_API_TOKEN=${VC_ADMIN_API_TOKEN:-${ADMIN_API_TOKEN}}
-      - VC_ADMIN_ENABLED=${VC_ADMIN_ENABLED:-true}
-      - VC_ANALYTICS_ENABLED=${VC_ANALYTICS_ENABLED:-true}
-      - VC_ANALYTICS_DB_URL=${VC_ANALYTICS_DB_URL:-postgres://virtual_campus_user:${VC_ANALYTICS_DB_PASSWORD:-virtual_campus_password}@virtual-campus-db:5432/virtual_campus}
-      - VC_ANALYTICS_HASH_SECRET=${VC_ANALYTICS_HASH_SECRET:-${SECRET_KEY}}
-      - VC_ANALYTICS_RETENTION_DAYS=${VC_ANALYTICS_RETENTION_DAYS:-180}
-      - VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS=${VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS:-30}
-      - VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD=${VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD:-320}
-      - VC_ANALYTICS_CAPTURE_INTERACTIONS=${VC_ANALYTICS_CAPTURE_INTERACTIONS:-true}
-      - VC_ANALYTICS_CAPTURE_MOVEMENT=${VC_ANALYTICS_CAPTURE_MOVEMENT:-true}
-      - VC_STAFF_BADGE_ENABLED=${VC_STAFF_BADGE_ENABLED:-true}
-      - VC_STAFF_BADGE_LABEL=${VC_STAFF_BADGE_LABEL:-staff}
-      - VC_STAFF_BADGE_BACKGROUND=${VC_STAFF_BADGE_BACKGROUND:-#0057B8}
-      - VC_STAFF_BADGE_TEXT=${VC_STAFF_BADGE_TEXT:-#FFFFFF}
-      - VC_REPORT_TIMEZONE=${VC_REPORT_TIMEZONE:-Asia/Dubai}
-
+      SECRET_KEY: ${SECRET_KEY:?Required unique secret}
+      API_URL: back:50051
+      PUSHER_URL: https://${DOMAIN}/
+      FRONT_URL: /
+      START_ROOM_URL: /_/global/${DOMAIN}/maps/1122-maps/map-1122-campus.json
+      DISABLE_ANONYMOUS: 'false'
+      OPENID_SCOPE: ${OPENID_SCOPE:-openid email profile cursus}
+      OPENID_USERNAME_CLAIM: ${OPENID_USERNAME_CLAIM:-git_username}
+      OPENID_WOKA_NAME_POLICY: ${OPENID_WOKA_NAME_POLICY:-openid_nickname}
+      MAX_PER_GROUP: '4'
+      JITSI_URL: meet.1122.academy
+      JITSI_PRIVATE_MODE: 'true'
+      ENABLE_MAP_EDITOR: 'true'
+      INTERNAL_MAP_STORAGE_URL: http://map-storage:3000
+      PUBLIC_MAP_STORAGE_URL: https://${DOMAIN}/map-storage
+      UPLOADER_URL: /uploader
+      ICON_URL: /icon
+      MAP_STORAGE_API_TOKEN: ${MAP_STORAGE_API_TOKEN:?Required unique secret}
+      ADMIN_API_URL: http://admin-space:3003
+      ADMIN_API_TOKEN: ${VC_ADMIN_API_TOKEN:?Required unique secret}
+      VC_ADMIN_ENABLED: ${VC_ADMIN_ENABLED:-true}
+      VC_ANALYTICS_REQUIRED: 'true'
+      VC_ANALYTICS_ENABLED: ${VC_ANALYTICS_ENABLED:-true}
+      VC_ANALYTICS_DB_URL: postgres://virtual_campus_user:${VC_ANALYTICS_DB_PASSWORD:?Required hex password}@virtual-campus-db:5432/virtual_campus
+      VC_ANALYTICS_HASH_SECRET: ${VC_ANALYTICS_HASH_SECRET:?Required unique secret}
+      VC_ANALYTICS_RETENTION_DAYS: ${VC_ANALYTICS_RETENTION_DAYS:-180}
+      VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS: ${VC_ANALYTICS_MOVEMENT_SAMPLE_SECONDS:-30}
+      VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD: ${VC_ANALYTICS_MOVEMENT_DISTANCE_THRESHOLD:-320}
+      VC_ANALYTICS_CAPTURE_INTERACTIONS: ${VC_ANALYTICS_CAPTURE_INTERACTIONS:-true}
+      VC_ANALYTICS_CAPTURE_MOVEMENT: ${VC_ANALYTICS_CAPTURE_MOVEMENT:-true}
+      VC_STAFF_BADGE_ENABLED: ${VC_STAFF_BADGE_ENABLED:-true}
+      VC_STAFF_BADGE_LABEL: ${VC_STAFF_BADGE_LABEL:-staff}
+      VC_STAFF_BADGE_BACKGROUND: ${VC_STAFF_BADGE_BACKGROUND:-#0057B8}
+      VC_STAFF_BADGE_TEXT: ${VC_STAFF_BADGE_TEXT:-#FFFFFF}
+      VC_REPORT_TIMEZONE: ${VC_REPORT_TIMEZONE:-Asia/Dubai}
+      JITSI_ISS: 1122-virtual-campus
+      SECRET_JITSI_KEY: ${SECRET_JITSI_KEY:?Required unique secret}
+      ENABLE_CHAT: 'false'
     networks:
-      - internal
-      - web
-
+    - internal
     restart: unless-stopped
-
     depends_on:
-      - back
-      - redis
-      - map-storage
-      - oauth-guard
-      - virtual-campus-db
-
+      back:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      map-storage:
+        condition: service_healthy
+      oauth-guard:
+        condition: service_started
+      virtual-campus-db:
+        condition: service_healthy
     labels:
-      - traefik.enable=true
-
-      # 🔐 AUTH MIDDLEWARE
-      - traefik.http.middlewares.auth-guard.forwardauth.address=http://oauth-guard:3002/auth/verify
-      - traefik.http.middlewares.auth-guard.forwardauth.trustForwardHeader=true
-      - traefik.http.middlewares.auth-guard.forwardauth.authResponseHeaders=X-User-ID,X-User-Email,X-User-Name,X-User-Username,X-User-Git-Username,X-User-Cursus-ID,X-User-Cursus-Session-ID,X-User-Cursus-Role,X-User-Photo
-
-      # 🌐 MAIN APP (LOW PRIORITY)
-      - traefik.http.routers.play.rule=Host(`${DOMAIN:-play.1122.ae}`) && PathPrefix(`/`)
-      - traefik.http.routers.play.entrypoints=websecure
-      - traefik.http.routers.play.tls.certresolver=letsencrypt
-      - traefik.http.routers.play.priority=1
-      - traefik.http.routers.play.middlewares=auth-guard@docker
-      - traefik.http.routers.play.service=play
-
-      - traefik.http.services.play.loadbalancer.server.port=3000
-
-      # 1122 admin analytics API must reach play, not oauth-guard's generic /api router.
-      - traefik.http.routers.play-1122-admin-api.rule=Host(`${DOMAIN:-play.1122.ae}`) && PathPrefix(`/api/1122/admin`)
-      - traefik.http.routers.play-1122-admin-api.entrypoints=websecure
-      - traefik.http.routers.play-1122-admin-api.tls.certresolver=letsencrypt
-      - traefik.http.routers.play-1122-admin-api.priority=120
-      - traefik.http.routers.play-1122-admin-api.service=play
-
-      # 🔌 WEBSOCKET
-      - traefik.http.routers.play-ws.rule=Host(`${DOMAIN:-play.1122.ae}`) && PathPrefix(`/ws/`)
-      - traefik.http.routers.play-ws.entrypoints=websecure
-      - traefik.http.routers.play-ws.tls.certresolver=letsencrypt
-      - traefik.http.routers.play-ws.priority=1
-      - traefik.http.routers.play-ws.middlewares=auth-guard@docker
-      - traefik.http.routers.play-ws.service=play-ws
-
-      - traefik.http.services.play-ws.loadbalancer.server.port=3001
+    - traefik.enable=true
+    - traefik.http.middlewares.auth-guard.forwardauth.address=http://oauth-guard:3002/auth/verify
+    - traefik.http.middlewares.auth-guard.forwardauth.trustForwardHeader=true
+    - traefik.http.middlewares.auth-guard.forwardauth.authResponseHeaders=X-User-ID,X-User-Email,X-User-Name,X-User-Username,X-User-Git-Username,X-User-Cursus-ID,X-User-Cursus-Session-ID,X-User-Cursus-Role,X-User-Photo
+    - traefik.http.routers.play.rule=Host(`${DOMAIN:-campus.1122.academy}`) && PathPrefix(`/`)
+    - traefik.http.routers.play.entrypoints=websecure
+    - traefik.http.routers.play.tls.certresolver=myresolver
+    - traefik.http.routers.play.priority=1
+    - traefik.http.routers.play.middlewares=auth-guard@docker
+    - traefik.http.routers.play.service=play
+    - traefik.http.services.play.loadbalancer.server.port=3000
+    - traefik.http.routers.play-1122-admin-api.rule=Host(`${DOMAIN:-campus.1122.academy}`) && PathPrefix(`/api/1122/admin`)
+    - traefik.http.routers.play-1122-admin-api.entrypoints=websecure
+    - traefik.http.routers.play-1122-admin-api.tls.certresolver=myresolver
+    - traefik.http.routers.play-1122-admin-api.priority=120
+    - traefik.http.routers.play-1122-admin-api.service=play
+    - traefik.http.routers.play-ws.rule=Host(`${DOMAIN:-campus.1122.academy}`) && PathPrefix(`/ws/`)
+    - traefik.http.routers.play-ws.entrypoints=websecure
+    - traefik.http.routers.play-ws.tls.certresolver=myresolver
+    - traefik.http.routers.play-ws.priority=1
+    - traefik.http.routers.play-ws.middlewares=auth-guard@docker
+    - traefik.http.routers.play-ws.service=play-ws
+    - traefik.http.services.play-ws.loadbalancer.server.port=3001
+    - traefik.docker.network=${COMPOSE_PROJECT_NAME:?Set existing project name}_internal
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
   back:
-    image: thecodingmachine/workadventure-back:v1.25.1
+    image: 1122-back:${RELEASE_REVISION:?Set committed release SHA}
     environment:
-      - SECRET_KEY=${SECRET_KEY}
-      - PLAY_URL=https://${DOMAIN}
-      - REDIS_HOST=redis
-      - JITSI_URL=${JITSI_URL}
-      - JITSI_PRIVATE_MODE=false
+      SECRET_KEY: ${SECRET_KEY:?Required unique secret}
+      PLAY_URL: https://${DOMAIN}
+      REDIS_HOST: redis
+      JITSI_URL: meet.1122.academy
+      JITSI_PRIVATE_MODE: 'true'
+      JITSI_ISS: 1122-virtual-campus
+      SECRET_JITSI_KEY: ${SECRET_JITSI_KEY:?Required unique secret}
     networks:
-      - internal
+    - internal
     restart: unless-stopped
     depends_on:
-      - redis
-
+    - redis
+    logging:
+      driver: json-file
+      options: &id001
+        max-size: 10m
+        max-file: '3'
+    build:
+      context: ../..
+      dockerfile: back/Dockerfile
   uploader:
-    image: thecodingmachine/workadventure-uploader:v1.25.1
+    image: 1122-uploader:${RELEASE_REVISION:?Set committed release SHA}
     environment:
-      - UPLOADER_URL=https://${DOMAIN}/uploader
-      - REDIS_HOST=redis
-      - ENABLE_CHAT_UPLOAD=false
+      UPLOADER_URL: https://${DOMAIN}/uploader
+      REDIS_HOST: redis
+      ENABLE_CHAT_UPLOAD: 'false'
     networks:
-      - internal
+    - internal
     restart: unless-stopped
     depends_on:
-      - redis
-
+    - redis
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    build:
+      context: ../..
+      dockerfile: uploader/Dockerfile
+    labels:
+    - traefik.enable=true
+    - traefik.docker.network=${COMPOSE_PROJECT_NAME}_internal
+    - traefik.http.routers.uploader.rule=Host(`${DOMAIN}`) && PathPrefix(`/uploader`)
+    - traefik.http.routers.uploader.entrypoints=websecure
+    - traefik.http.routers.uploader.tls.certresolver=myresolver
+    - traefik.http.routers.uploader.priority=110
+    - traefik.http.services.uploader.loadbalancer.server.port=8080
+    - traefik.http.middlewares.uploader-strip.stripprefix.prefixes=/uploader
+    - traefik.http.routers.uploader.middlewares=uploader-strip
   icon:
-    image: matthiasluedtke/iconserver:v3.21.0
+    image: matthiasluedtke/iconserver:v3.21.0@sha256:493c15fe3bbfbfc8cbe74a79f0105336360d1a34e2a63468167d1c3e960f9124
     networks:
-      - internal
+    - internal
     restart: unless-stopped
-
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    labels:
+    - traefik.enable=true
+    - traefik.docker.network=${COMPOSE_PROJECT_NAME}_internal
+    - traefik.http.routers.icon.rule=Host(`${DOMAIN}`) && PathPrefix(`/icon`)
+    - traefik.http.routers.icon.entrypoints=websecure
+    - traefik.http.routers.icon.tls.certresolver=myresolver
+    - traefik.http.routers.icon.priority=110
+    - traefik.http.services.icon.loadbalancer.server.port=8080
+    - traefik.http.middlewares.icon-strip.stripprefix.prefixes=/icon
+    - traefik.http.routers.icon.middlewares=icon-strip
   redis:
-    image: redis:6
+    image: redis:6@sha256:e7b96daa9a182b0a2639253fdab98244190ec2dca8a41da3fb31a147ef71a870
     volumes:
-      - redisdata:/data
+    - redisdata:/data
     networks:
-      - internal
+    - internal
     restart: unless-stopped
-
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    command:
+    - redis-server
+    - --appendonly
+    - 'yes'
+    healthcheck:
+      test:
+      - CMD
+      - redis-cli
+      - ping
+      interval: 10s
+      timeout: 3s
+      retries: 5
   virtual-campus-db:
-    image: postgres:16
+    image: postgres:16@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54
     environment:
-      - POSTGRES_DB=virtual_campus
-      - POSTGRES_USER=virtual_campus_user
-      - POSTGRES_PASSWORD=${VC_ANALYTICS_DB_PASSWORD:-virtual_campus_password}
+      POSTGRES_DB: virtual_campus
+      POSTGRES_USER: virtual_campus_user
+      POSTGRES_PASSWORD: ${VC_ANALYTICS_DB_PASSWORD:?Required hex password}
     volumes:
-      - virtual-campus-db-data:/var/lib/postgresql/data
+    - virtual-campus-db-data:/var/lib/postgresql/data
     networks:
-      - internal
+    - internal
     restart: unless-stopped
-
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - pg_isready -U virtual_campus_user -d virtual_campus
+      interval: 10s
+      timeout: 3s
+      retries: 10
   map-storage:
-    image: thecodingmachine/workadventure-map-storage:v1.25.1
+    image: 1122-map-storage:${RELEASE_REVISION:?Set committed release SHA}
     environment:
-      - SECRET_KEY=${SECRET_KEY}
-      - API_URL=back:50051
-      - PATH_PREFIX=/map-storage
-      - MAP_STORAGE_API_TOKEN=${MAP_STORAGE_API_TOKEN:-${SECRET_KEY}}
-      - PUSHER_URL=https://${DOMAIN}/
+      SECRET_KEY: ${SECRET_KEY:?Required unique secret}
+      API_URL: back:50051
+      PATH_PREFIX: /map-storage
+      MAP_STORAGE_API_TOKEN: ${MAP_STORAGE_API_TOKEN:?Required unique secret}
+      PUSHER_URL: https://${DOMAIN}/
     volumes:
-      - map-storage-data:/maps
+    - map-storage-data:/maps
     networks:
-      - internal
+    - internal
     restart: unless-stopped
     depends_on:
-      - back
-
+    - back
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    build:
+      context: ../..
+      dockerfile: map-storage/Dockerfile
+    labels:
+    - traefik.enable=true
+    - traefik.docker.network=${COMPOSE_PROJECT_NAME}_internal
+    - traefik.http.routers.map-storage.rule=Host(`${DOMAIN}`) && PathPrefix(`/map-storage`)
+    - traefik.http.routers.map-storage.entrypoints=websecure
+    - traefik.http.routers.map-storage.tls.certresolver=myresolver
+    - traefik.http.routers.map-storage.priority=110
+    - traefik.http.services.map-storage.loadbalancer.server.port=3000
+  jitsi-web:
+    init: true
+    restart: unless-stopped
+    image: jitsi/web:stable-10978@sha256:2ef0fe277ee776dd9368bff6a626b4689fdfa03a244810be1e456e911f4c330a
+    depends_on:
+      jvb:
+        condition: service_healthy
+    environment:
+      XMPP_SERVER: prosody
+      XMPP_DOMAIN: meet.1122.academy
+      XMPP_AUTH_DOMAIN: auth.meet.1122.academy
+      XMPP_GUEST_DOMAIN: guest.meet.1122.academy
+      XMPP_MUC_DOMAIN: muc.meet.1122.academy
+      XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.academy
+      ENABLE_AUTH: '1'
+      AUTH_TYPE: jwt
+      ENABLE_GUESTS: '0'
+      JWT_APP_ID: 1122-virtual-campus
+      JWT_APP_SECRET: ${SECRET_JITSI_KEY:?SECRET_JITSI_KEY is required}
+      JWT_ACCEPTED_ISSUERS: 1122-virtual-campus
+      JWT_ACCEPTED_AUDIENCES: jitsi
+      JWT_ALLOW_EMPTY: '0'
+      PUBLIC_URL: https://meet.1122.academy
+      DISABLE_HTTPS: '1'
+      ENABLE_HTTP_REDIRECT: '0'
+      ENABLE_XMPP_WEBSOCKET: '1'
+      ENABLE_COLIBRI_WEBSOCKET: '1'
+      ENABLE_WELCOME_PAGE: '0'
+      ENABLE_P2P: '0'
+      XMPP_BOSH_URL_BASE: http://prosody:5280
+      TZ: ${TZ:-Asia/Dubai}
+    volumes:
+    - jitsi-web-config:/config
+    - jitsi-web-storage:/storage
+    - jitsi-transcripts:/usr/share/jitsi-meet/transcripts
+    labels:
+    - traefik.enable=true
+    - traefik.docker.network=${COMPOSE_PROJECT_NAME}_internal
+    - traefik.http.routers.meet.rule=Host(`meet.1122.academy`)
+    - traefik.http.routers.meet.entrypoints=websecure
+    - traefik.http.routers.meet.tls.certresolver=myresolver
+    - traefik.http.routers.meet.service=meet
+    - traefik.http.services.meet.loadbalancer.server.port=80
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - curl -fsS http://127.0.0.1/config.js >/dev/null
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks:
+    - internal
+    logging:
+      driver: json-file
+      options: *id001
+  prosody:
+    init: true
+    restart: unless-stopped
+    image: jitsi/prosody:stable-10978@sha256:f3ff368a016b8e4ec2d3e6d84c007672d0ac4b0358ccd915c7219091fda48730
+    environment:
+      XMPP_SERVER: prosody
+      XMPP_DOMAIN: meet.1122.academy
+      XMPP_AUTH_DOMAIN: auth.meet.1122.academy
+      XMPP_GUEST_DOMAIN: guest.meet.1122.academy
+      XMPP_MUC_DOMAIN: muc.meet.1122.academy
+      XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.academy
+      ENABLE_AUTH: '1'
+      AUTH_TYPE: jwt
+      ENABLE_GUESTS: '0'
+      JWT_APP_ID: 1122-virtual-campus
+      JWT_APP_SECRET: ${SECRET_JITSI_KEY:?SECRET_JITSI_KEY is required}
+      JWT_ACCEPTED_ISSUERS: 1122-virtual-campus
+      JWT_ACCEPTED_AUDIENCES: jitsi
+      JWT_ALLOW_EMPTY: '0'
+      PUBLIC_URL: https://meet.1122.academy
+      ENABLE_XMPP_WEBSOCKET: '1'
+      JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD:?JICOFO_AUTH_PASSWORD is required}
+      JVB_AUTH_USER: jvb
+      JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:?JVB_AUTH_PASSWORD is required}
+      TZ: ${TZ:-Asia/Dubai}
+      XMPP_MUC_MODULES: token_affiliation
+      TOKEN_AFFILIATION_LOG_LEVEL: warn
+    expose:
+    - '5222'
+    - '5269'
+    - '5280'
+    - '5347'
+    volumes:
+    - jitsi-prosody-config:/config
+    - jitsi-prosody-plugins:/prosody-plugins-custom
+    - jitsi-prosody-data:/var/lib/prosody
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - bash -lc '</dev/tcp/127.0.0.1/5222'
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks:
+    - internal
+    logging:
+      driver: json-file
+      options: *id001
+  jicofo:
+    init: true
+    restart: unless-stopped
+    image: jitsi/jicofo:stable-10978@sha256:b6d311d3e1c8726b0c3b060f54bb392465298f0320caf639620c8ff7b859434f
+    depends_on:
+      prosody:
+        condition: service_healthy
+    environment:
+      XMPP_SERVER: prosody
+      XMPP_DOMAIN: meet.1122.academy
+      XMPP_AUTH_DOMAIN: auth.meet.1122.academy
+      XMPP_GUEST_DOMAIN: guest.meet.1122.academy
+      XMPP_MUC_DOMAIN: muc.meet.1122.academy
+      XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.academy
+      ENABLE_AUTH: '1'
+      AUTH_TYPE: jwt
+      ENABLE_GUESTS: '0'
+      JWT_APP_ID: 1122-virtual-campus
+      JWT_APP_SECRET: ${SECRET_JITSI_KEY:?SECRET_JITSI_KEY is required}
+      JWT_ACCEPTED_ISSUERS: 1122-virtual-campus
+      JWT_ACCEPTED_AUDIENCES: jitsi
+      JWT_ALLOW_EMPTY: '0'
+      ENABLE_AUTO_OWNER: '0'
+      JICOFO_ENABLE_AUTH: '0'
+      JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD:?JICOFO_AUTH_PASSWORD is required}
+      JVB_BREWERY_MUC: jvbbrewery
+      JVB_XMPP_SERVER: prosody
+      JVB_XMPP_AUTH_DOMAIN: auth.meet.1122.academy
+      JVB_XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.academy
+      TZ: ${TZ:-Asia/Dubai}
+      PUBLIC_URL: https://meet.1122.academy
+    volumes:
+    - jitsi-jicofo-config:/config
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - curl -fsS http://127.0.0.1:8888/metrics >/dev/null
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks:
+    - internal
+    logging:
+      driver: json-file
+      options: *id001
+  jvb:
+    init: true
+    restart: unless-stopped
+    image: jitsi/jvb:stable-10978@sha256:734151aa303f03f63c359303dba2468157a45b37f5f26cc0ac195bbd0457273a
+    depends_on:
+      prosody:
+        condition: service_healthy
+    ports:
+    - 10000:10000/udp
+    environment:
+      PUBLIC_URL: https://meet.1122.academy
+      ENABLE_COLIBRI_WEBSOCKET: '1'
+      JVB_AUTH_USER: jvb
+      JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:?JVB_AUTH_PASSWORD is required}
+      JVB_BREWERY_MUC: jvbbrewery
+      JVB_PORT: '10000'
+      JVB_ADVERTISE_IPS: 192.0.2.25
+      JVB_DISABLE_STUN: ${JVB_DISABLE_STUN:-1}
+      JVB_STUN_SERVERS: ${JVB_STUN_SERVERS:-}
+      JVB_WS_DOMAIN: meet.1122.academy
+      JVB_WS_SERVER_ID: jvb
+      JVB_XMPP_SERVER: prosody
+      JVB_XMPP_AUTH_DOMAIN: auth.meet.1122.academy
+      JVB_XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.academy
+      XMPP_SERVER: prosody
+      XMPP_AUTH_DOMAIN: auth.meet.1122.academy
+      XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.1122.academy
+      TZ: ${TZ:-Asia/Dubai}
+    volumes:
+    - jitsi-jvb-config:/config
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - curl -fsS http://127.0.0.1:8080/about/health >/dev/null
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks:
+    - internal
+    logging:
+      driver: json-file
+      options: *id001
+  maps:
+    build:
+      context: ../..
+      dockerfile: contrib/docker/production/maps.Dockerfile
+    image: 1122-maps:${RELEASE_REVISION:?Set committed release SHA}
+    networks:
+    - internal
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: *id001
+    labels:
+    - traefik.enable=true
+    - traefik.docker.network=${COMPOSE_PROJECT_NAME}_internal
+    - traefik.http.routers.maps.rule=Host(`${DOMAIN}`) && PathPrefix(`/maps/`)
+    - traefik.http.routers.maps.priority=110
+    - traefik.http.routers.maps.entrypoints=websecure
+    - traefik.http.routers.maps.tls.certresolver=myresolver
+    - traefik.http.services.maps.loadbalancer.server.port=80
+    healthcheck:
+      test:
+      - CMD
+      - wget
+      - -q
+      - -O
+      - /dev/null
+      - http://127.0.0.1/maps/1122-maps/map-1122-campus.json
+      interval: 30s
+      timeout: 5s
+      retries: 3
 networks:
   internal:
     driver: bridge
-  web:
-    external: true
-
 volumes:
-  admin-data:
-  oauth-runtime:
-  redisdata:
-  virtual-campus-db-data:
-  map-storage-data:
+  admin-data: null
+  oauth-runtime: null
+  redisdata: null
+  virtual-campus-db-data: null
+  map-storage-data: null
+  jitsi-web-config: null
+  jitsi-web-storage: null
+  jitsi-transcripts: null
+  jitsi-prosody-config: null
+  jitsi-prosody-plugins: null
+  jitsi-prosody-data: null
+  jitsi-jicofo-config: null
+  jitsi-jvb-config: null
