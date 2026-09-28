@@ -1,8 +1,8 @@
 # Deployment verification record
 
 Prepared from reviewed revision `8e40320e98322f8efbcead41239c4bb5564ec1f9` on branch
-`deploy/production-1122-academy`. Runtime image pins are recorded in the deployment
-image manifest and the private release lock. This is not yet an accepted production launch.
+`deploy/production-1122-academy`. Deployed source revision: `bf8e2f95ec4ec2cc79749c97d1da75dea841ab23`. Runtime image pins are recorded in
+[`deployed-images.json`](./deployed-images.json) and the private release lock. This is not yet an accepted production launch.
 
 ## Verified on 2026-09-28
 

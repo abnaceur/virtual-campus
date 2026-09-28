@@ -1,0 +1,65 @@
+{
+  "x-source-revision": "bf8e2f95ec4ec2cc79749c97d1da75dea841ab23",
+  "services": {
+    "admin-space": {
+      "image": "1122-admin-space@sha256:227ccab6f6bbfe39bc5dc1355803861e1df37f368e4bf2fe8bded692aa80f681",
+      "pull_policy": "never"
+    },
+    "back": {
+      "image": "1122-back@sha256:164b781f6eb2d21f879139e2b429c0a51b150f709c86bf4b9136751778a3d7f0",
+      "pull_policy": "never"
+    },
+    "icon": {
+      "image": "matthiasluedtke/iconserver@sha256:493c15fe3bbfbfc8cbe74a79f0105336360d1a34e2a63468167d1c3e960f9124",
+      "pull_policy": "never"
+    },
+    "jicofo": {
+      "image": "jitsi/jicofo@sha256:b6d311d3e1c8726b0c3b060f54bb392465298f0320caf639620c8ff7b859434f",
+      "pull_policy": "never"
+    },
+    "jitsi-web": {
+      "image": "jitsi/web@sha256:2ef0fe277ee776dd9368bff6a626b4689fdfa03a244810be1e456e911f4c330a",
+      "pull_policy": "never"
+    },
+    "jvb": {
+      "image": "jitsi/jvb@sha256:734151aa303f03f63c359303dba2468157a45b37f5f26cc0ac195bbd0457273a",
+      "pull_policy": "never"
+    },
+    "map-storage": {
+      "image": "1122-map-storage@sha256:aa4971b26560360fe83513a3357d5ba9606a79c68996de58d4eb5e2ebebcdd32",
+      "pull_policy": "never"
+    },
+    "maps": {
+      "image": "1122-maps@sha256:8e5198c87d11e067b368cfadff2b703c4e775d6130c786e0bc601f9bed3942cd",
+      "pull_policy": "never"
+    },
+    "oauth-guard": {
+      "image": "1122-oauth-guard@sha256:c9682b1443d86632b3ed53c7be22ff829c319866ed4eb47a57e923948f262160",
+      "pull_policy": "never"
+    },
+    "play": {
+      "image": "1122-play@sha256:1f82aaf44d60409847d088169dcfc6351c28c0ef47d6a1b2258878caa55ede50",
+      "pull_policy": "never"
+    },
+    "prosody": {
+      "image": "jitsi/prosody@sha256:f3ff368a016b8e4ec2d3e6d84c007672d0ac4b0358ccd915c7219091fda48730",
+      "pull_policy": "never"
+    },
+    "redis": {
+      "image": "redis@sha256:e7b96daa9a182b0a2639253fdab98244190ec2dca8a41da3fb31a147ef71a870",
+      "pull_policy": "never"
+    },
+    "reverse-proxy": {
+      "image": "traefik@sha256:fd5932c796f7e2db9fd6bff485ef693d53797f0ee8ad03dc68aa424ea6f21958",
+      "pull_policy": "never"
+    },
+    "uploader": {
+      "image": "1122-uploader@sha256:33e552edc6c6b46397a375fb7dd6858fee1586add5605a8bbe2cb62be6c837a7",
+      "pull_policy": "never"
+    },
+    "virtual-campus-db": {
+      "image": "postgres@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54",
+      "pull_policy": "never"
+    }
+  }
+}
