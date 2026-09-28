@@ -1,0 +1,14 @@
+[Unit]
+Description=1122 campus health verification after boot
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /root/1122-virtual-campus/scripts/production-health.py
+TimeoutStartSec=300
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

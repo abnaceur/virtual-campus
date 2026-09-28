@@ -69,7 +69,9 @@ Prepared from reviewed revision `8e40320e98322f8efbcead41239c4bb5564ec1f9` on br
 - Encrypted backups were copied to /root/1122-campus-backups on 192.0.2.25 with
   checksum verification for the prior release. The latest backup includes Gateway
   settings and the moderator assignment, and passed isolated restore using its
-  archived image pins. Operator custody of the age recovery identity remains pending.
+  archived image pins. Off-host key recovery was verified: the age identity is encrypted to the Gateway
+  host SSH key; that key successfully unwrapped it and decrypted the latest backup.
+  An additional operator-controlled recovery copy is still recommended.
 
 Scope is four-person proximity groups plus separate Jitsi rooms; no LiveKit or
 Coturn. No production concurrency limit or universal network connectivity is claimed.

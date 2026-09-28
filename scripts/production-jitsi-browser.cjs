@@ -6,12 +6,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
-const values = Object.fromEntries(fs.readFileSync(path.join(__dirname, '../contrib/docker/.env.production'), 'utf8')
+const remote = process.env.JITSI_DIAGNOSTIC_TOKEN_FILE
+  ? JSON.parse(fs.readFileSync(process.env.JITSI_DIAGNOSTIC_TOKEN_FILE, 'utf8')) : null;
+const values = remote ? {} : Object.fromEntries(fs.readFileSync(path.join(__dirname, '../contrib/docker/.env.production'), 'utf8')
   .split('\n').filter(line => line && !line.startsWith('#')).map(line => {
     const index = line.indexOf('='); return [line.slice(0, index), line.slice(index + 1)];
   }));
-const room = `deployment-check-${crypto.randomBytes(8).toString('hex')}`;
+const room = remote?.room || `deployment-check-${crypto.randomBytes(8).toString('hex')}`;
 function token(moderator) {
+  if (remote) return remote.tokens[moderator ? 0 : 1];
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
   const body = encode({ alg: 'HS256', typ: 'JWT' }) + '.' + encode({
@@ -21,6 +24,14 @@ function token(moderator) {
       name: moderator ? 'Deployment Host' : 'Deployment Learner', moderator } }
   });
   return body + '.' + crypto.createHmac('sha256', values.SECRET_JITSI_KEY).update(body).digest('base64url');
+}
+if (process.env.JITSI_DIAGNOSTIC_EXPORT_FILE) {
+  const destination = path.resolve(process.env.JITSI_DIAGNOSTIC_EXPORT_FILE);
+  const repository = path.resolve(__dirname, '..') + path.sep;
+  if (destination.startsWith(repository)) throw new Error('Export diagnostic tokens outside the repository');
+  fs.writeFileSync(destination, JSON.stringify({ room, tokens: [token(true), token(false)] }), { mode: 0o600, flag: 'wx' });
+  console.log('Short-lived diagnostic tokens exported privately. No signing secret exported.');
+  process.exit(0);
 }
 (async () => {
   const browser = await chromium.launch({ headless: true,
@@ -47,7 +58,7 @@ function token(moderator) {
         for (const track of tracks) await APP.conference._room.addTrack(track);
       });
     }
-    await pages[0].waitForTimeout(10000);
+    await pages[0].waitForTimeout(20000);
     for (const [index, page] of pages.entries()) {
       const media = await page.evaluate(async () => {
         let inboundBytes = 0; const pairs = [];
@@ -65,13 +76,17 @@ function token(moderator) {
       });
       assert.ok(media.inboundBytes > 0, 'No media received');
       assert.ok(media.pairs.some(pair => pair.protocol === 'udp' && pair.port === 10000), 'JVB UDP not selected');
+      if (process.env.JITSI_EXPECTED_MEDIA_IP) {
+        assert.ok(media.pairs.some(pair => pair.address === process.env.JITSI_EXPECTED_MEDIA_IP
+          && pair.protocol === 'udp' && pair.port === 10000), 'Expected public JVB endpoint not selected');
+      }
       console.log(JSON.stringify({ session: index, ...media }));
     }
     const guest = await browser.newPage();
     await guest.goto(`https://meet.1122.academy/${room}#config.prejoinConfig.enabled=false`);
     await guest.waitForTimeout(10000);
     assert.equal(await guest.evaluate(() => Boolean(window.APP?.conference?.isJoined())), false);
-    console.log('Tokenless guest did not join. Local diagnostic only; remote media acceptance still required.');
+    console.log('Tokenless guest did not join. Diagnostic identities and synthetic media; real Gateway host controls and hardware still require verification.');
   } finally { await browser.close(); }
 })().catch(() => {
   // Browser errors can embed the JWT-bearing URL. Never print their raw message.

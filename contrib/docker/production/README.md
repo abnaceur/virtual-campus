@@ -204,3 +204,29 @@ restore now and rehearse the next upgrade/rollback in an isolated project first.
 Useful checks: `production-compose.sh ps`, private service logs, `free -m`, `df -h`,
 `docker stats --no-stream`, and PostgreSQL table/attendance counts. Do not print
 JWTs, session cookies, client secrets, hashes, database dumps or ACME contents.
+
+## Remote diagnostics and post-boot verification
+
+`production-jitsi-browser.cjs` supports a remote browser host without copying the
+Jitsi signing secret. On the campus host, set `JITSI_DIAGNOSTIC_EXPORT_FILE` to a
+new path outside the repository and run the script with Playwright available via
+`NODE_PATH`. Securely copy that 0600 file and the script to the remote host, then
+run with `JITSI_DIAGNOSTIC_TOKEN_FILE` pointing to it and
+`JITSI_EXPECTED_MEDIA_IP=192.0.2.25`. The diagnostic tokens expire after five
+minutes. Delete them after testing. This verifies synthetic media and diagnostic
+roles; it does not replace the named Gateway user's meeting test.
+
+Install `1122-campus-postboot.service` in `/etc/systemd/system`, reload systemd,
+and enable it before reboot verification. It records the boot ID, all service
+health states, trusted HTTPS checks and persistent analytics table count in
+`/var/lib/1122-campus/deployment-health.json`. The script can also run manually:
+`python3 scripts/production-health.py`. Compare boot IDs before and after reboot;
+a pre-reboot PASS is not evidence that reboot verification passed.
+
+Encrypted off-host copies are in `/root/1122-campus-backups` on the Gateway host.
+`recovery-identity-for-gateway.age` wraps the campus age recovery identity to that
+host's SSH Ed25519 public key. Recovery requires the corresponding protected
+`/etc/ssh/ssh_host_ed25519_key`. Key unwrap and backup decryption were tested there;
+no unencrypted copy of the campus recovery identity was left on that host. Keep
+an additional operator-controlled recovery copy and preserve the Gateway host
+key when rebuilding that server.
