@@ -8,4 +8,4 @@ IFS= read -r -s -p 'Confirm password: ' confirmation </dev/tty
 printf '\n' >/dev/tty
 trap 'unset password confirmation' EXIT
 [[ "$password" == "$confirmation" ]] || { echo 'Passwords differ.' >&2; exit 1; }
-printf '%s' "$password" | docker compose --env-file .env.production -f docker-compose.prod.yaml exec -T admin-space node bootstrap-admin.js
+printf '%s' "$password" | docker compose --env-file "${CAMPUS_ENV_FILE:-.env.production}" -f "${CAMPUS_COMPOSE_FILE:-docker-compose.prod.yaml}" exec -T admin-space node bootstrap-admin.js

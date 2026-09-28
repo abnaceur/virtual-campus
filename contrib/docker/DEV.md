@@ -81,13 +81,19 @@ Port `80` stays enabled only to redirect local HTTP requests to HTTPS.
 
 ## Authentication
 
-The Admin Space has its own local authentication and never redirects administrators to 1122 Intranet. The idempotent development/production seeder creates:
+The Admin Space has its own local authentication and never redirects administrators to 1122 Intranet. Startup does not create an administrator. The explicit bootstrap command creates or updates:
 
 - email: `abdeljalil@1122.academy`
 - password: set explicitly with the non-echoing `scripts/production-admin.sh` bootstrap command
 - role: `SUPER_ADMIN`
 
-The account must set a new password on first login.
+The account must set a new password on first login. For the development stack run:
+
+```sh
+CAMPUS_ENV_FILE=.env.dev CAMPUS_COMPOSE_FILE=docker-compose.dev.yaml ./scripts/production-admin.sh
+```
+
+The command reads the password without echo; restarts never reset it.
 
 Campus user authentication is separate. OAuth is disabled initially, so the public campus displays a branded login-disabled page. Sign in to the Admin Space, open **Intranet OAuth**, enter the client created in 1122 Gateway, and enable it. The guard reads the generated runtime configuration on every request and falls back to environment variables only for missing values. No restart is required after an Admin save; changing the session secret invalidates existing campus sessions.
 

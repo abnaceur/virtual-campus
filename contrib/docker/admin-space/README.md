@@ -13,7 +13,7 @@ It is deliberately separate from client authentication: administrators use local
 - Secret values are masked in the UI and never returned by a public API.
 - Change `ADMIN_SESSION_SECRET`, `ADMIN_ENCRYPTION_KEY`, and `ADMIN_INTERNAL_TOKEN` before production deployment.
 
-The default seeder creates `abdeljalil@1122.academy` with temporary password an operator-supplied initial password; first-login password replacement is enforced. Both seeders are idempotent.
+Startup never creates a default-password administrator. Run `scripts/production-admin.sh` explicitly to create or rotate `abdeljalil@1122.academy` with a non-echoing password prompt. First-login password replacement is enforced, and normal restarts preserve the existing password. See `../production/README.md` for deployment and development overrides.
 
 Brand source files live in `1122-assets/`. WorkAdventure remains the technical upstream base; compatibility-critical internal names are not product branding and remain unchanged.
 

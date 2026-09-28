@@ -9,9 +9,11 @@ services = {}
 for name, service in config['services'].items():
     image = json.loads(subprocess.check_output(['docker', 'image', 'inspect', service['image']]))[0]
     services[name] = {'image': (image['RepoDigests'] or [image['Id']])[0], 'pull_policy': 'never'}
-revision = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
+revision = config['services']['play']['image'].rsplit(':', 1)[1]
+if len(revision) != 40 or any(char not in '0123456789abcdef' for char in revision):
+    raise SystemExit('Set RELEASE_REVISION to the committed source SHA before locking images')
 directory = ROOT / 'contrib/docker/production/releases' / revision
 directory.mkdir(parents=True, exist_ok=True)
 path = directory / 'images.json'
-path.write_text(json.dumps({'services': services}, indent=2) + '\n')
+path.write_text(json.dumps({'x-source-revision': revision, 'services': services}, indent=2) + '\n')
 print(path)

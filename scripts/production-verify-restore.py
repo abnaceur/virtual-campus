@@ -21,6 +21,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--identity', required=True)
     parser.add_argument('backup')
+    parser.add_argument('--check-probe', action='store_true', help='Verify the deployment attendance and map probes')
     args = parser.parse_args()
     os.umask(0o077)
     directory = Path(tempfile.mkdtemp(prefix='1122-restore-', dir='/root'))
@@ -68,8 +69,15 @@ def main():
                 result = run(['docker','exec',name,'psql','-U','virtual_campus_user','-d','virtual_campus','-Atc',
                               "SELECT count(*) FROM information_schema.tables WHERE table_schema='public'"]).stdout
                 assert int(result) > 0, 'Analytics migrations absent in restored database'
+                if args.check_probe:
+                    probe = run(['docker','exec',name,'psql','-U','virtual_campus_user','-d','virtual_campus','-Atc',
+                                 "SELECT count(*) FROM vc_attendance_sessions WHERE user_uuid='deployment-restore-probe'"]).stdout
+                    assert int(probe) == 1, 'Attendance probe missing from restored database'
             print(service+' isolated restore: PASS')
         assert (directory/'volumes/map-storage-data').is_dir()
+        if args.check_probe:
+            assert (directory/'volumes/map-storage-data/.1122-restore-probe').read_text().strip() == '1122 restore verification'
+            print('Attendance and map persistence probes: PASS')
         for volume in ['jitsi-prosody-config','jitsi-prosody-data','jitsi-web-config','jitsi-jicofo-config','jitsi-jvb-config']:
             assert (directory/'volumes'/volume).is_dir(), volume
         assert (directory/'config/letsencrypt/acme.json').stat().st_size > 0

@@ -40,6 +40,13 @@ function token(moderator) {
       assert.equal(role, index === 0 ? 'moderator' : 'participant');
       console.log(`Diagnostic session ${index}: joined; role=${role}; one remote participant`);
     }
+    // Explicit synthetic sources make headless media verification reproducible.
+    for (const page of pages) {
+      await page.evaluate(async () => {
+        const tracks = await JitsiMeetJS.createLocalTracks({ devices: ['audio', 'video'] });
+        for (const track of tracks) await APP.conference._room.addTrack(track);
+      });
+    }
     await pages[0].waitForTimeout(10000);
     for (const [index, page] of pages.entries()) {
       const media = await page.evaluate(async () => {
@@ -56,6 +63,8 @@ function token(moderator) {
         }
         return { inboundBytes, pairs };
       });
+      assert.ok(media.inboundBytes > 0, 'No media received');
+      assert.ok(media.pairs.some(pair => pair.protocol === 'udp' && pair.port === 10000), 'JVB UDP not selected');
       console.log(JSON.stringify({ session: index, ...media }));
     }
     const guest = await browser.newPage();
