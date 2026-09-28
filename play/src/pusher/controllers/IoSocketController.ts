@@ -1,3 +1,4 @@
+import { gatewayIdentityFromHeaders, assertGatewayTokenIdentity } from "../services/GatewayIdentity";
 import { z } from "zod";
 import type { AnswerMessage, CompanionDetail, ErrorApiData, SubMessage, WokaDetail } from "@workadventure/messages";
 import {
@@ -294,6 +295,10 @@ export class IoSocketController {
                     const websocketExtensions = req.getHeader("sec-websocket-extensions");
                     const ipAddress = req.getHeader("x-forwarded-for");
                     const locale = req.getHeader("accept-language");
+                    // uWS request headers must be copied before the first await.
+                    const gatewayIdentity = process.env.GATEWAY_AUTH_ENABLED === "true"
+                        ? gatewayIdentityFromHeaders((name) => req.getHeader(name))
+                        : undefined;
 
                     const {
                         roomId,
@@ -361,8 +366,11 @@ export class IoSocketController {
                             throw new Error("Expecting token");
                         }
 
+                        if (gatewayIdentity) {
+                            assertGatewayTokenIdentity(tokenData, gatewayIdentity);
+                        }
                         const userIdentifier = tokenData ? tokenData.identifier : "";
-                        const isLogged = !!tokenData?.accessToken;
+                        const isLogged = tokenData?.gatewayAuthenticated === true || !!tokenData?.accessToken;
 
                         let memberTags: string[] = [];
                         let memberVisitCardUrl: string | null = null;
@@ -489,7 +497,7 @@ export class IoSocketController {
                             userId: undefined,
                             userUuid: userData.userUuid,
                             username: tokenData?.username ?? userData.username ?? userData.userUuid,
-                            email: userData.email ?? (userIdentifier.includes("@") ? userIdentifier : undefined),
+                            email: tokenData?.email ?? userData.email ?? (userIdentifier.includes("@") ? userIdentifier : undefined),
                             isLogged,
                             ipAddress,
                             name,

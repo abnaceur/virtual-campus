@@ -22,6 +22,10 @@ class ProductionConfig(unittest.TestCase):
                 self.assertIn('internal', service['networks'])
                 self.assertTrue(any(x.startswith('traefik.docker.network=') for x in service['labels']))
         self.assertNotIn('--api.insecure=true', self.services['reverse-proxy']['command'])
+        labels = self.services['play']['labels']
+        self.assertIn('traefik.http.routers.play-ws.priority=100', labels)
+        self.assertIn('traefik.http.routers.play-campus-api.middlewares=auth-guard@docker', labels)
+        self.assertEqual(self.services['play']['environment']['GATEWAY_AUTH_ENABLED'], 'true')
 
     def test_private_meetings(self):
         for name in ['play', 'back']:

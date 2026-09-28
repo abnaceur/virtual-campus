@@ -160,6 +160,7 @@ services:
       FRONT_URL: /
       START_ROOM_URL: /_/global/${DOMAIN}/maps/1122-maps/map-1122-campus.json
       DISABLE_ANONYMOUS: 'false'
+      GATEWAY_AUTH_ENABLED: 'true'
       OPENID_SCOPE: ${OPENID_SCOPE:-openid email profile cursus}
       OPENID_USERNAME_CLAIM: ${OPENID_USERNAME_CLAIM:-git_username}
       OPENID_WOKA_NAME_POLICY: ${OPENID_WOKA_NAME_POLICY:-openid_nickname}
@@ -209,7 +210,7 @@ services:
     labels:
     - traefik.enable=true
     - traefik.http.middlewares.auth-guard.forwardauth.address=http://oauth-guard:3002/auth/verify
-    - traefik.http.middlewares.auth-guard.forwardauth.trustForwardHeader=true
+    - traefik.http.middlewares.auth-guard.forwardauth.trustForwardHeader=false
     - traefik.http.middlewares.auth-guard.forwardauth.authResponseHeaders=X-User-ID,X-User-Email,X-User-Name,X-User-Username,X-User-Git-Username,X-User-Cursus-ID,X-User-Cursus-Session-ID,X-User-Cursus-Role,X-User-Photo
     - traefik.http.routers.play.rule=Host(`${DOMAIN:-campus.1122.academy}`) && PathPrefix(`/`)
     - traefik.http.routers.play.entrypoints=websecure
@@ -218,6 +219,12 @@ services:
     - traefik.http.routers.play.middlewares=auth-guard@docker
     - traefik.http.routers.play.service=play
     - traefik.http.services.play.loadbalancer.server.port=3000
+    - traefik.http.routers.play-campus-api.rule=Host(`${DOMAIN}`) && PathPrefix(`/api/1122/campus/`)
+    - traefik.http.routers.play-campus-api.entrypoints=websecure
+    - traefik.http.routers.play-campus-api.tls.certresolver=myresolver
+    - traefik.http.routers.play-campus-api.priority=120
+    - traefik.http.routers.play-campus-api.service=play
+    - traefik.http.routers.play-campus-api.middlewares=auth-guard@docker
     - traefik.http.routers.play-1122-admin-api.rule=Host(`${DOMAIN:-campus.1122.academy}`) && PathPrefix(`/api/1122/admin`)
     - traefik.http.routers.play-1122-admin-api.entrypoints=websecure
     - traefik.http.routers.play-1122-admin-api.tls.certresolver=myresolver
@@ -226,7 +233,7 @@ services:
     - traefik.http.routers.play-ws.rule=Host(`${DOMAIN:-campus.1122.academy}`) && PathPrefix(`/ws/`)
     - traefik.http.routers.play-ws.entrypoints=websecure
     - traefik.http.routers.play-ws.tls.certresolver=myresolver
-    - traefik.http.routers.play-ws.priority=1
+    - traefik.http.routers.play-ws.priority=100
     - traefik.http.routers.play-ws.middlewares=auth-guard@docker
     - traefik.http.routers.play-ws.service=play-ws
     - traefik.http.services.play-ws.loadbalancer.server.port=3001

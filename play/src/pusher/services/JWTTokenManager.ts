@@ -1,8 +1,11 @@
+import type { GatewayIdentity } from "./GatewayIdentity";
 import { jwtVerify, SignJWT, errors } from "jose";
 import z from "zod";
 import { ADMIN_SOCKETS_TOKEN, SECRET_KEY } from "../enums/EnvironmentVariable";
 
 export const AuthTokenData = z.object({
+    email: z.string().optional(),
+    gatewayAuthenticated: z.boolean().optional(),
     identifier: z.string(), //will be a email if logged in or an uuid if anonymous
     accessToken: z.string().optional(),
     username: z.string().optional(),
@@ -27,6 +30,13 @@ const secret = new TextEncoder().encode(SECRET_KEY ?? "");
 const adminSocketsSecret = new TextEncoder().encode(ADMIN_SOCKETS_TOKEN ?? "");
 
 export class JWTTokenManager {
+    public async createGatewayAuthToken(identity: GatewayIdentity): Promise<string> {
+        return new SignJWT({ ...identity, gatewayAuthenticated: true })
+            .setExpirationTime("1h")
+            .setProtectedHeader({ alg: "HS256" })
+            .sign(secret);
+    }
+
     public async verifyAdminSocketToken(token: string): Promise<AdminSocketTokenData> {
         if (!ADMIN_SOCKETS_TOKEN) {
             throw new Error("Missing environment variable ADMIN_SOCKETS_TOKEN");

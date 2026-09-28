@@ -1,3 +1,4 @@
+import { gatewayIdentityFromHeaders } from "../services/GatewayIdentity";
 import fs from "fs";
 import { v4 } from "uuid";
 import type { MeResponse, RegisterData } from "@workadventure/messages";
@@ -186,10 +187,21 @@ export class AuthenticateController extends BaseHttpController {
             if (query === undefined) {
                 return;
             }
-            const { token, playUri, localStorageCompanionTextureId, chatID } = query;
+            const { playUri, localStorageCompanionTextureId, chatID } = query;
+            let token = query.token;
             let localStorageCharacterTextureIds = query["localStorageCharacterTextureIds[]"];
             if (typeof localStorageCharacterTextureIds === "string") {
                 localStorageCharacterTextureIds = [localStorageCharacterTextureIds];
+            }
+            if (process.env.GATEWAY_AUTH_ENABLED === "true") {
+                try {
+                    token = await jwtTokenManager.createGatewayAuthToken(
+                        gatewayIdentityFromHeaders((name) => req.header(name))
+                    );
+                } catch {
+                    res.sendStatus(401);
+                    return;
+                }
             }
             try {
                 const authTokenData: AuthTokenData = await jwtTokenManager.verifyJWTToken(token, false);
@@ -220,6 +232,7 @@ export class AuthenticateController extends BaseHttpController {
                         // TODO: replace ... with each property
                         ...resUserData,
                         authToken: token,
+                        email: authTokenData.email ?? resUserData.email,
                         username: authTokenData?.username ?? resUserData.username,
                         locale: authTokenData?.locale,
                         matrixUserId: authTokenData?.matrixUserId,
@@ -524,6 +537,16 @@ export class AuthenticateController extends BaseHttpController {
     private anonymLogin(): void {
         this.app.post("/anonymLogin", async (req, res) => {
             debug(`AuthenticateController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+            if (process.env.GATEWAY_AUTH_ENABLED === "true") {
+                try {
+                    const identity = gatewayIdentityFromHeaders((name) => req.header(name));
+                    const authToken = await jwtTokenManager.createGatewayAuthToken(identity);
+                    res.json({ authToken, userUuid: identity.identifier, email: identity.email });
+                } catch {
+                    res.sendStatus(401);
+                }
+                return;
+            }
             // We refuse the anonymous login if the anonymous mode is disabled AND that the default woka name is not set
             if (DISABLE_ANONYMOUS) {
                 res.status(403).send("");

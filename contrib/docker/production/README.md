@@ -70,7 +70,13 @@ at cost 12, upserts the named SUPER_ADMIN, activates it, requires first-login ch
 and invalidates existing local admin sessions. Run it explicitly for recovery/rotation.
 Normal application startup never creates or resets a password.
 
-The campus identity is separate. Inspect the Gateway deployment at `192.0.2.25`
+The campus identity is separate. With `GATEWAY_AUTH_ENABLED=true`, `/anonymLogin`
+issues a signed campus token for `gateway:<provider ID>` from guard-verified headers;
+`/me` refreshes that identity, and websocket upgrades reject tokens for a different
+Gateway session. No Gateway role or client-supplied tag grants moderator rights.
+This mode requires the forward-auth boundary and unexposed pusher ports.
+
+Inspect the Gateway deployment at `192.0.2.25`
 to confirm issuer and browser authorize/token/userinfo endpoints. Do not derive a
 hostname from this document. Register a production authorization-code client with
 S256 PKCE, scopes `openid profile email cursus`, and exactly
