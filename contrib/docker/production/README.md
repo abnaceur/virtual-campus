@@ -129,8 +129,11 @@ Space. Signed-in users without an active cursus claim can enter the default map;
 assigned cursus maps retain their normal selection rules. This does not bypass
 Gateway authentication or grant moderator tags. Other deployments remain strict
 unless they explicitly enable this option.
-The map has explicit walkable spawn tiles and a separate Jitsi area near the upper
-left (tile 8,8 through 18,16). Asset URLs are relative and same-origin.
+The production map uses the complete 31 × 51 office layout from the tracked
+`my-map/map.json`, with 1122 metadata and private meeting/lounge zones. The former
+`map-1122-campus.json` was an empty shell with invalid tile-layer lengths; it has
+been replaced. Existing attribution and license files are preserved. The missing
+script reference is removed, the preview is served, and all assets are same-origin.
 
 Launch scope is four-person proximity bubbles plus separate Jitsi rooms. LiveKit
 and Coturn are not deployed. There is no tested larger-bubble capacity or universal

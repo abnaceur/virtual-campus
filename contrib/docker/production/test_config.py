@@ -43,6 +43,11 @@ class ProductionConfig(unittest.TestCase):
     def test_map_has_assets_spawn_and_private_meeting(self):
         path = ROOT / 'maps/1122-maps/my-map/map-1122-campus.json'
         data = json.loads(path.read_text())
+        for layer in data['layers']:
+            if layer['type'] == 'tilelayer':
+                self.assertEqual(len(layer['data']), data['width'] * data['height'], layer['name'])
+        floor = next(layer for layer in data['layers'] if layer['name'] == 'floor')
+        self.assertGreater(sum(bool(tile) for tile in floor['data']), len(floor['data']) // 2)
         for tileset in data['tilesets']:
             if 'image' in tileset:
                 self.assertTrue((path.parent / tileset['image']).is_file(), tileset['image'])
@@ -50,9 +55,14 @@ class ProductionConfig(unittest.TestCase):
         collisions = next(layer for layer in data['layers'] if layer['name'] == 'collisions')
         self.assertTrue(any(start['data']))
         self.assertTrue(all(not collisions['data'][i] for i, tile in enumerate(start['data']) if tile))
-        rooms = [obj for layer in data['layers'] for obj in layer.get('objects', [])
-                 if any(p['name'] == 'jitsiRoom' for p in obj.get('properties', []))]
+        rooms = [layer for layer in data['layers']
+                 if any(p['name'] == 'jitsiRoom' for p in layer.get('properties', []))]
         self.assertTrue(rooms)
+        for room in rooms:
+            self.assertIn({'name': 'jitsiRoomAdminTag', 'type': 'string', 'value': 'admin'}, room['properties'])
+        for prop in data.get('properties', []):
+            if prop['name'] in ['script', 'mapImage']:
+                self.assertTrue((path.parent / prop['value']).is_file())
 
 if __name__ == '__main__':
     unittest.main()
