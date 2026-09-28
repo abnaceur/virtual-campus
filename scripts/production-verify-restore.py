@@ -22,10 +22,12 @@ def main():
     parser.add_argument('--identity', required=True)
     parser.add_argument('backup')
     parser.add_argument('--check-probe', action='store_true', help='Verify the deployment attendance and map probes')
+    parser.add_argument('--check-app', action='store_true', help='Start the archived play image against isolated restored storage')
     args = parser.parse_args()
     os.umask(0o077)
     directory = Path(tempfile.mkdtemp(prefix='1122-restore-', dir='/root'))
     containers = []
+    network = None
     try:
         decrypt = subprocess.Popen(['age', '-d', '-i', args.identity, args.backup], stdout=subprocess.PIPE)
         with tarfile.open(fileobj=decrypt.stdout, mode='r|') as archive:
@@ -41,6 +43,9 @@ def main():
             raise RuntimeError('Backup has no valid source revision')
         config = json.loads((directory/'config/releases'/revision/'images.json').read_text())
         assert config['x-source-revision'] == revision
+        if args.check_app:
+            network = '1122-restore-'+uuid.uuid4().hex[:10]
+            run(['docker','network','create','--internal',network])
         database = directory/'volumes/admin-data/admin.sqlite'
         with sqlite3.connect(database) as db:
             assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
@@ -63,7 +68,8 @@ def main():
             name = '1122-restore-'+uuid.uuid4().hex[:10]
             containers.append(name)
             # Extracted data may have a different numeric owner; the image entrypoint repairs it.
-            run(['docker','run','-d','--name',name,'--network','none','-v',f'{source}:{target}',
+            net_args = ['--network',network,'--network-alias',service] if network else ['--network','none']
+            run(['docker','run','-d','--name',name,*net_args,'-v',f'{source}:{target}',
                  config['services'][service]['image']]+command)
             for attempt in range(30):
                 result = subprocess.run(['docker','exec',name]+probe, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -81,6 +87,45 @@ def main():
                                  "SELECT count(*) FROM vc_attendance_sessions WHERE user_uuid='deployment-restore-probe'"]).stdout
                     assert int(probe) == 1, 'Attendance probe missing from restored database'
             print(service+' isolated restore: PASS')
+        if args.check_app:
+            archived = json.loads(run(['docker','compose','--env-file',str(env),
+                '-f',str(directory/'config/docker-compose.prod.yaml'),'config','--format','json']).stdout)
+            for dependency, mounts in [
+                ('admin-space', [('admin-data','/app/data'),('oauth-runtime','/runtime')]),
+                ('back', []), ('map-storage', [('map-storage-data','/maps')])
+            ]:
+                settings = archived['services'][dependency]['environment']
+                assert all('\n' not in str(value) for value in settings.values())
+                dependency_env = directory/(dependency+'.env')
+                dependency_env.write_text(''.join(f'{key}={value}\n' for key,value in settings.items() if value is not None))
+                dependency_name = '1122-restore-'+dependency+'-'+uuid.uuid4().hex[:8]
+                containers.append(dependency_name)
+                mount_args = [arg for volume,target in mounts
+                              for arg in ['-v',f'{directory / "volumes" / volume}:{target}']]
+                run(['docker','run','-d','--name',dependency_name,'--network',network,
+                     '--network-alias',dependency,'--env-file',str(dependency_env),*mount_args,
+                     config['services'][dependency]['image']])
+            play_env = directory/'play.env'
+            entries = archived['services']['play']['environment']
+            assert all('\n' not in str(value) for value in entries.values())
+            play_env.write_text(''.join(f'{key}={value}\n' for key,value in entries.items() if value is not None))
+            name = '1122-restore-play-'+uuid.uuid4().hex[:10]
+            containers.append(name)
+            run(['docker','run','-d','--name',name,'--network',network,'--env-file',str(play_env),
+                 config['services']['play']['image']])
+            for attempt in range(40):
+                result = subprocess.run(['docker','exec',name,'curl','-fsS','http://localhost:3000/ping'],
+                                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                if result.returncode == 0:
+                    break
+                time.sleep(1)
+            else:
+                raise RuntimeError('Archived application did not start against restored storage')
+            if args.check_probe:
+                remaining = run(['docker','exec',containers[0],'psql','-U','virtual_campus_user','-d','virtual_campus','-Atc',
+                    "SELECT count(*) FROM vc_attendance_sessions WHERE user_uuid='deployment-restore-probe'"]).stdout
+                assert int(remaining) == 1, 'Archived application migration removed restored attendance'
+            print('Archived application startup with restored PostgreSQL/Redis: PASS ('+revision+')')
         assert (directory/'volumes/map-storage-data').is_dir()
         if args.check_probe:
             assert (directory/'volumes/map-storage-data/.1122-restore-probe').read_text().strip() == '1122 restore verification'
@@ -92,6 +137,8 @@ def main():
     finally:
         for name in containers:
             subprocess.run(['docker','rm','-f',name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if network:
+            subprocess.run(['docker','network','rm',network], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         shutil.rmtree(directory)
 
 if __name__ == '__main__':

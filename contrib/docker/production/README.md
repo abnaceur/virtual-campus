@@ -233,3 +233,11 @@ host's SSH Ed25519 public key. Recovery requires the corresponding protected
 no unencrypted copy of the campus recovery identity was left on that host. Keep
 an additional operator-controlled recovery copy and preserve the Gateway host
 key when rebuilding that server.
+
+For an isolated rollback rehearsal, add `--check-app` to the restore verifier. It
+starts the archived Admin Space, back, map-storage and play images with the
+restored PostgreSQL/Redis data on an internal Docker network, without public
+ports. With `--check-probe`, it also confirms attendance survives application
+startup/migrations. This passed for release
+`f128126468056bfff99f9f22a210fe0ef044d9ae`; it is separate from changing live traffic
+to an earlier release. The earlier release's incomplete map is not a launch fallback.
