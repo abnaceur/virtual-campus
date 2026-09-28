@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+// Operator-only diagnostic tokens; never substitutes for Gateway identity verification.
+// Supply Playwright through NODE_PATH or install it outside the repository.
+const { chromium } = require('playwright');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+const values = Object.fromEntries(fs.readFileSync(path.join(__dirname, '../contrib/docker/.env.production'), 'utf8')
+  .split('\n').filter(line => line && !line.startsWith('#')).map(line => {
+    const index = line.indexOf('='); return [line.slice(0, index), line.slice(index + 1)];
+  }));
+const room = `deployment-check-${crypto.randomBytes(8).toString('hex')}`;
+function token(moderator) {
+  const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const body = encode({ alg: 'HS256', typ: 'JWT' }) + '.' + encode({
+    iss: '1122-virtual-campus', aud: 'jitsi', sub: 'meet.1122.academy', room,
+    iat: now, exp: now + 300, moderator,
+    context: { user: { id: moderator ? 'diagnostic-host' : 'diagnostic-learner',
+      name: moderator ? 'Deployment Host' : 'Deployment Learner', moderator } }
+  });
+  return body + '.' + crypto.createHmac('sha256', values.SECRET_JITSI_KEY).update(body).digest('base64url');
+}
+(async () => {
+  const browser = await chromium.launch({ headless: true,
+    args: ['--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+  try {
+    const pages = [];
+    for (const moderator of [true, false]) {
+      const context = await browser.newContext({ permissions: ['microphone', 'camera'] });
+      const page = await context.newPage(); pages.push(page);
+      await page.goto(`https://meet.1122.academy/${room}?jwt=${token(moderator)}#config.prejoinConfig.enabled=false`,
+        { waitUntil: 'domcontentloaded' });
+    }
+    for (const [index, page] of pages.entries()) {
+      await page.waitForFunction(() => window.APP?.conference?.isJoined(), {}, { timeout: 45000 });
+      await page.waitForFunction(() => APP.store.getState()['features/base/participants'].remote.size === 1);
+      const role = await page.evaluate(() => APP.store.getState()['features/base/participants'].local.role);
+      assert.equal(role, index === 0 ? 'moderator' : 'participant');
+      console.log(`Diagnostic session ${index}: joined; role=${role}; one remote participant`);
+    }
+    await pages[0].waitForTimeout(10000);
+    for (const [index, page] of pages.entries()) {
+      const media = await page.evaluate(async () => {
+        let inboundBytes = 0; const pairs = [];
+        for (const connection of APP.conference._room.rtc.peerConnections.values()) {
+          const stats = await connection.peerconnection.getStats();
+          for (const report of stats.values()) {
+            if (report.type === 'inbound-rtp') inboundBytes += report.bytesReceived || 0;
+            if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.nominated) {
+              const remote = stats.get(report.remoteCandidateId);
+              pairs.push({ protocol: remote?.protocol, address: remote?.address, port: remote?.port });
+            }
+          }
+        }
+        return { inboundBytes, pairs };
+      });
+      console.log(JSON.stringify({ session: index, ...media }));
+    }
+    const guest = await browser.newPage();
+    await guest.goto(`https://meet.1122.academy/${room}#config.prejoinConfig.enabled=false`);
+    await guest.waitForTimeout(10000);
+    assert.equal(await guest.evaluate(() => Boolean(window.APP?.conference?.isJoined())), false);
+    console.log('Tokenless guest did not join. Local diagnostic only; remote media acceptance still required.');
+  } finally { await browser.close(); }
+})().catch(() => {
+  // Browser errors can embed the JWT-bearing URL. Never print their raw message.
+  console.error('Jitsi diagnostic failed; detailed errors suppressed to protect tokens.');
+  process.exitCode = 1;
+});
