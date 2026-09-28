@@ -233,7 +233,7 @@ app.use("/public", express.static(path.join(__dirname, "public")));
 
 app.get("/health", (req, res) => res.json({ status: "ok", service: "1122-oauth-guard", oauthEnabled: Boolean(req.oauthConfig.enabled) }));
 app.get("/auth/health", (req, res) => res.json({ status: "ok", service: "1122-oauth-guard", oauthEnabled: Boolean(req.oauthConfig.enabled) }));
-app.get("/auth/verify", (req, res) => {
+app.get("/auth/verify", async (req, res) => {
   const current = req.oauthConfig;
   if (!current.enabled) return res.status(503).send(brandedPage("Login unavailable", `<h1>1122 Virtual Campus</h1><p class="error">Campus login is not configured yet. Please contact a 1122 platform administrator.</p>`));
   if (!req.session.user_data) {
@@ -243,6 +243,20 @@ app.get("/auth/verify", (req, res) => {
   if (req.session.oauth_config_fingerprint !== oauthConfigFingerprint(current)) {
     const original = req.get("x-forwarded-uri") || "/";
     return req.session.destroy(() => res.redirect(302, publicUrl(current, `/auth/login-page?redirect=${encodeURIComponent(original)}`)));
+  }
+  if (process.env.ADMIN_INTERNAL_URL && process.env.ADMIN_INTERNAL_TOKEN) {
+    const profile = req.session.user_data;
+    const providerId = String(profile.id || profile.sub || profile.user_id || "");
+    try {
+      const status = await axios.get(`${process.env.ADMIN_INTERNAL_URL}/internal/campus-users/${encodeURIComponent(providerId)}/status`, {
+        headers: { "x-admin-internal-token": process.env.ADMIN_INTERNAL_TOKEN }, timeout: 5000
+      });
+      if (!["active", "inactive", "blocked"].includes(status.data?.status)) throw new Error("Invalid status");
+      req.session.user_status = status.data.status;
+    } catch {
+      // Missing users or an unavailable status service cannot authorize a session.
+      return res.sendStatus(503);
+    }
   }
   if (req.session.user_status === "blocked" || req.session.user_status === "inactive") return res.status(403).send(brandedPage("Access blocked", `<h1>Campus access unavailable</h1><p class="error">Your 1122 Virtual Campus account is not active. Contact an administrator.</p>`));
   const user = req.session.user_data;

@@ -1991,6 +1991,14 @@ app.get("/audit-logs", requireRoles("CAMPUS_ADMIN"), (req, res) => {
   res.send(page(req, "Audit logs", `<section class="card"><div class="table-wrap"><table><thead><tr><th>Time</th><th>Administrator</th><th>Action</th><th>Entity</th></tr></thead><tbody>${logs.map((log) => `<tr><td>${h(log.created_at)}</td><td>${h(log.admin_email || "System")}</td><td><strong>${h(log.action)}</strong></td><td>${h(log.entity_type)} ${h(log.entity_id || "")}</td></tr>`).join("")}</tbody></table></div></section>`));
 });
 
+// Read current access status on every forward-auth request, including websocket upgrades.
+app.get("/internal/campus-users/:providerId/status", (req, res) => {
+  if (!process.env.ADMIN_INTERNAL_TOKEN || req.get("x-admin-internal-token") !== process.env.ADMIN_INTERNAL_TOKEN) return res.sendStatus(403);
+  const user = db.prepare("SELECT status FROM campus_users WHERE provider_user_id=?").get(req.params.providerId);
+  if (!user) return res.sendStatus(404);
+  res.json({ status: user.status });
+});
+
 // Private endpoint used only by oauth-guard on the Docker network.
 app.post("/internal/campus-users/upsert", (req, res) => {
   if (!process.env.ADMIN_INTERNAL_TOKEN || req.get("x-admin-internal-token") !== process.env.ADMIN_INTERNAL_TOKEN) return res.sendStatus(403);

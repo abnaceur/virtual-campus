@@ -19,9 +19,14 @@ async function body(req) {
 
 test("Virtual Campus OAuth authorization-code flow", async (t) => {
   let providerMode = "success";
+  let campusStatus = "active";
   let tokenRequest;
   let userinfoAuthorization;
   const provider = http.createServer(async (req, res) => {
+    if (req.url === "/internal/campus-users/user-7/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ status: campusStatus }));
+    }
     if (req.url === "/v1/oauth/token" && req.method === "POST") {
       tokenRequest = { headers: req.headers, form: new URLSearchParams(await body(req)) };
       if (providerMode === "token-rejected") {
@@ -111,6 +116,25 @@ test("Virtual Campus OAuth authorization-code flow", async (t) => {
     try { await operation(); } finally { console.error = original; }
     return messages.join("\n");
   }
+
+  await t.test("forward-auth rechecks disabled users and fails closed for invalid status", async () => {
+    providerMode = "success";
+    const response = await callback(await startLogin());
+    const cookie = response.headers.get("set-cookie").split(";")[0];
+    process.env.ADMIN_INTERNAL_URL = `http://127.0.0.1:${providerPort}`;
+    process.env.ADMIN_INTERNAL_TOKEN = "test-internal-token";
+    try {
+      for (const [status, expected] of [["active", 200], ["blocked", 403], ["inactive", 403], ["unknown", 503]]) {
+        campusStatus = status;
+        const result = await fetch(`${campusBase}/auth/verify`, { redirect: "manual", headers: { cookie } });
+        assert.equal(result.status, expected);
+      }
+    } finally {
+      delete process.env.ADMIN_INTERNAL_URL;
+      delete process.env.ADMIN_INTERNAL_TOKEN;
+      campusStatus = "active";
+    }
+  });
 
   await t.test("forward-auth redirects unauthenticated requests to the campus login page", async () => {
     const response = await fetch(`${campusBase}/auth/verify`, { redirect: "manual", headers: { "x-forwarded-uri": "/" } });

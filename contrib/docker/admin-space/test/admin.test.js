@@ -609,3 +609,25 @@ test("legacy default map migrates to the configured public asset host", () => {
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='START_ROOM_URL'").get().value, map.play_path);
   if (previous === undefined) delete process.env.MAPS_PUBLIC_URL; else process.env.MAPS_PUBLIC_URL = previous;
 });
+
+
+test("private campus status endpoint requires internal token and reflects blocking", async () => {
+  const app = require("../server");
+  const previous = process.env.ADMIN_INTERNAL_TOKEN;
+  process.env.ADMIN_INTERNAL_TOKEN = require("node:crypto").randomBytes(32).toString("hex");
+  db.prepare("INSERT INTO campus_users(provider_user_id,status) VALUES ('status-probe','active')").run();
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const url = `http://127.0.0.1:${server.address().port}/internal/campus-users/status-probe/status`;
+  try {
+    assert.equal((await fetch(url)).status, 403);
+    const headers = { "x-admin-internal-token": process.env.ADMIN_INTERNAL_TOKEN };
+    assert.equal((await (await fetch(url, { headers })).json()).status, "active");
+    db.prepare("UPDATE campus_users SET status='blocked' WHERE provider_user_id='status-probe'").run();
+    assert.equal((await (await fetch(url, { headers })).json()).status, "blocked");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    db.prepare("DELETE FROM campus_users WHERE provider_user_id='status-probe'").run();
+    if (previous === undefined) delete process.env.ADMIN_INTERNAL_TOKEN; else process.env.ADMIN_INTERNAL_TOKEN = previous;
+  }
+});
