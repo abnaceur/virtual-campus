@@ -72,6 +72,8 @@ Prepared from reviewed revision `8e40320e98322f8efbcead41239c4bb5564ec1f9` on br
 - Two authenticated campus websocket sessions, disabled-user end-to-end denial,
   and real microphone/camera hardware testing remain pending.
 - Hostinger firewall confirmation and representative concurrent load testing.
+- The final map release has an encrypted cold backup and a complete encrypted image
+  archive. The final backup passed isolated restoration with its own image pins.
 - Host reboot/post-reboot verification and a full prior-production-release rollback
   have not been completed. A post-boot health service is installed and enabled;
   its durable report includes the boot ID, health states, trusted URLs and DB tables. This VPS had no prior production release to roll back to.

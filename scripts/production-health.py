@@ -29,6 +29,25 @@ try:
     tables = subprocess.check_output(COMPOSE+['exec','-T','virtual-campus-db','psql','-U','virtual_campus_user','-d','virtual_campus','-Atc',"SELECT count(*) FROM information_schema.tables WHERE table_schema='public'"],text=True)
     report['analytics_tables'] = int(tables.strip())
     assert report['analytics_tables'] >= 16
+    state = subprocess.check_output(COMPOSE+['exec','-T','admin-space','node','-e', """
+const {db,decrypt}=require('./db');
+(async()=>{
+ const a=db.prepare('SELECT role,status,must_change_password,password_hash FROM admin_users WHERE email=?').get('abdeljalil@1122.academy');
+ const o=db.prepare('SELECT enabled,client_secret_encrypted FROM oauth_client_config WHERE id=1').get();
+ const r=await fetch('http://play:3000/api/1122/admin/users/gateway%3A1/tags',{headers:{authorization:'Bearer '+process.env.VC_ADMIN_API_TOKEN}});
+ const tags=await r.json();
+ console.log(JSON.stringify({admin_role:a?.role,admin_status:a?.status,must_change_password:a?.must_change_password,
+ bcrypt:Boolean(a?.password_hash?.startsWith('$2')),oauth_enabled:Boolean(o?.enabled),
+ oauth_secret_recoverable:Boolean(o?.client_secret_encrypted&&decrypt(o.client_secret_encrypted)),
+ named_gateway_moderator:tags.effectiveTags?.includes('admin')===true}));
+ db.close();
+})().catch(()=>process.exit(1));
+"""],text=True,stderr=subprocess.DEVNULL)
+    report['persistent_state'] = json.loads(state)
+    assert report['persistent_state']['admin_role'] == 'SUPER_ADMIN'
+    assert report['persistent_state']['admin_status'] == 'active'
+    for field in ['bcrypt','oauth_enabled','oauth_secret_recoverable','named_gateway_moderator']:
+        assert report['persistent_state'][field]
     report['result'] = 'PASS'
 except Exception as error:
     report['result'] = 'FAIL'
