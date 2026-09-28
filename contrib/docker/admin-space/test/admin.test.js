@@ -406,6 +406,14 @@ test("map resolver redirects users to their assigned cursus-session map", async 
     });
     assert.equal(missingClaim.status, 409);
     assert.equal((await missingClaim.json()).code, "CURSUS_SESSION_REQUIRED");
+    process.env.ALLOW_DEFAULT_MAP_WITHOUT_CURSUS = "true";
+    try {
+      const allowedDefault = await fetch(`${base}/api/map?playUri=${encodeURIComponent("https://play.1122.localhost/")}`, {
+        headers: { authorization: "Bearer admin-api-test-token", "x-user-id": "1", "x-user-authenticated": "true" }
+      });
+      assert.equal(allowedDefault.status, 200);
+      assert.deepEqual(await allowedDefault.json(), { redirectUrl: "https://play.1122.localhost/_/global/maps.example/default.tmj" });
+    } finally { delete process.env.ALLOW_DEFAULT_MAP_WITHOUT_CURSUS; }
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
 

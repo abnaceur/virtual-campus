@@ -1,0 +1,19 @@
+# Merge into the Gateway host's existing Traefik file-provider configuration.
+# The deployed Gateway uses APP_URL=api.1122.academy for its OAuth issuer but
+# redirects signed-out users to /login on that host. The UI lives on intra.
+http:
+  routers:
+    gateway-browser-login:
+      rule: 'Host(`api.1122.academy`) && Path(`/login`)'
+      entryPoints: [websecure]
+      priority: 200
+      middlewares: [gateway-browser-login]
+      service: noop@internal
+      tls:
+        certResolver: letsencrypt
+  middlewares:
+    gateway-browser-login:
+      redirectRegex:
+        regex: '^https://api[.]1122[.]academy/login(.*)$'
+        replacement: 'https://intra.1122.academy/login${1}'
+        permanent: false

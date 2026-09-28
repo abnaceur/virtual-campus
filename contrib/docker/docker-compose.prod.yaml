@@ -69,6 +69,7 @@ services:
       ADMIN_SESSION_SECURE: 'true'
       CAMPUS_URL: https://${DOMAIN}
       MAPS_PUBLIC_URL: https://${DOMAIN}/maps
+      ALLOW_DEFAULT_MAP_WITHOUT_CURSUS: 'true'
       MAP_STORAGE_HEALTH_URL: https://${DOMAIN}/map-storage
       START_ROOM_URL: /_/global/${DOMAIN}/maps/1122-maps/map-1122-campus.json
       GATEWAY_BASE_URL: ${GATEWAY_BASE_URL:-}

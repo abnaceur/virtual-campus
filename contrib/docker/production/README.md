@@ -76,9 +76,14 @@ issues a signed campus token for `gateway:<provider ID>` from guard-verified hea
 Gateway session. No Gateway role or client-supplied tag grants moderator rights.
 This mode requires the forward-auth boundary and unexposed pusher ports.
 
-Inspect the Gateway deployment at `192.0.2.25`
-to confirm issuer and browser authorize/token/userinfo endpoints. Do not derive a
-hostname from this document. Register a production authorization-code client with
+The Gateway deployment at `192.0.2.25` was inspected on 2026-09-28. Its issuer is
+`https://api.1122.academy`; discovery confirms `/v1/oauth/authorize`,
+`/v1/oauth/token` and `/v1/oauth/userinfo` on that host. Its login UI is
+`https://intra.1122.academy/login`. The deployed API redirects signed-out users to
+its own `/login`; merge `gateway-login-route.yaml` into the Gateway's existing
+`deploy/traefik/dynamic.yml` to route that request to the UI while preserving the
+OAuth redirect query. This was applied without replacing other Gateway routes.
+Reverify discovery and routing when the Gateway changes. Register a production authorization-code client with
 S256 PKCE, scopes `openid profile email cursus`, and exactly
 `https://campus.1122.academy/oauth/callback`. Use the registered token authentication
 method. Configure a second service application with only `client_credentials`,
@@ -119,6 +124,11 @@ independently of the root submodule. Public URL:
 `https://campus.1122.academy/maps/1122-maps/map-1122-campus.json`.
 Start room: `/_/global/campus.1122.academy/maps/1122-maps/map-1122-campus.json`.
 The seeder migrates the known stale default URL and preserves custom map records.
+Production explicitly enables `ALLOW_DEFAULT_MAP_WITHOUT_CURSUS=true` in Admin
+Space. Signed-in users without an active cursus claim can enter the default map;
+assigned cursus maps retain their normal selection rules. This does not bypass
+Gateway authentication or grant moderator tags. Other deployments remain strict
+unless they explicitly enable this option.
 The map has explicit walkable spawn tiles and a separate Jitsi area near the upper
 left (tile 8,8 through 18,16). Asset URLs are relative and same-origin.
 

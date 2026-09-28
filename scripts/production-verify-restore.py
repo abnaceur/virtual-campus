@@ -32,14 +32,21 @@ def main():
             archive.extractall(directory, filter='data')
         if decrypt.wait() != 0:
             raise RuntimeError('Decryption failed')
-        config = json.loads(run([str(ROOT/'scripts/production-compose.sh'), 'config', '--format', 'json']).stdout)
+        # Recovery must use the archived release, even after the live stack changes.
+        env = directory/'config/.env.production'
+        values = dict(line.split('=', 1) for line in env.read_text().splitlines()
+                      if line and not line.startswith('#') and '=' in line)
+        revision = values.get('RELEASE_REVISION', '')
+        if len(revision) != 40 or any(c not in '0123456789abcdef' for c in revision):
+            raise RuntimeError('Backup has no valid source revision')
+        config = json.loads((directory/'config/releases'/revision/'images.json').read_text())
+        assert config['x-source-revision'] == revision
         database = directory/'volumes/admin-data/admin.sqlite'
         with sqlite3.connect(database) as db:
             assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
             assert db.execute("SELECT COUNT(*) FROM settings").fetchone()[0] > 0
         runtime = json.loads((directory/'volumes/oauth-runtime/oauth-config.json').read_text())
         assert runtime['session_secret']
-        env = directory/'config/.env.production'
         run(['docker','run','--rm','--network','none','--env-file',str(env),
              '-e','ADMIN_DB_PATH=/restore/admin.sqlite','-e','OAUTH_RUNTIME_CONFIG=/tmp/oauth-config.json',
              '-v',f'{database.parent}:/restore', config['services']['admin-space']['image'],

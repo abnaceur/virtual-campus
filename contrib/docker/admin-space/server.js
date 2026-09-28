@@ -1822,7 +1822,7 @@ app.get("/api/map", requireAdminApiToken, async (req, res) => {
       console.warn("campus_map_userinfo_failed", { userId, message: sanitizeGatewayErrorMessage(error.message) });
     }
   }
-  if (authenticatedUser && !sessionId) {
+  if (authenticatedUser && !sessionId && process.env.ALLOW_DEFAULT_MAP_WITHOUT_CURSUS !== "true") {
     console.warn("campus_map_resolution_rejected", { userId, reason: "missing_cursus_session" });
     return res.status(409).json({
       status: "error",
