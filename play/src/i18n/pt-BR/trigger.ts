@@ -2,14 +2,14 @@ import type { BaseTranslation } from "../i18n-types";
 
 const trigger: BaseTranslation = {
     cowebsite: "[ESPAÇO] para abrir site 👀",
-    jitsiRoom: "[ESPAÇO] para entrar no Jitsi 👀",
+    jitsiRoom: "[ESPAÇO] para entrar no 1122 meet 👀",
     newTab: "[ESPAÇO] para abrir nova aba 👀",
     object: "[ESPAÇO] para interagir com ele 👀",
     spaceKeyboard: "[ESPAÇO]",
     escapeKeyboard: "[ESC]",
     mobile: {
         cowebsite: "👆 para abrir site 👀",
-        jitsiRoom: "👆 para entrar no Jitsi 👀",
+        jitsiRoom: "👆 para entrar no 1122 meet 👀",
         newTab: "👆 para abrir nova aba 👀",
         object: "👆 para interagir com ele 👀",
     },

@@ -1,0 +1,12 @@
+{
+  "services": {
+    "meet-portal": {
+      "image": "sha256:01ed3de4d5d6bfdc7f0adc3d11b36251d50d4a70d410b163b6242303ebe56787",
+      "pull_policy": "never"
+    },
+    "prosody": {
+      "image": "sha256:3bd8469ffe1e107fffb1fabfcc10d8af13d5c629b92cc3c5a383549b79ad7b1e",
+      "pull_policy": "never"
+    }
+  }
+}

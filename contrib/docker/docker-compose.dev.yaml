@@ -438,6 +438,11 @@ services:
       - jitsi-web-config:/config
       - jitsi-web-storage:/storage
       - jitsi-transcripts:/usr/share/jitsi-meet/transcripts
+      - ./production/meet-branding/custom-interface_config.js:/config/custom-interface_config.js:ro
+      - ./production/meet-branding/custom-config.js:/config/custom-config.js:ro
+      - ./production/meet-branding/title.html:/usr/share/jitsi-meet/title.html:ro
+      - ./admin-space/public/1122-meet-logo.png:/usr/share/jitsi-meet/images/1122-meet-logo.png:ro
+      - ./admin-space/public/favicon.png:/usr/share/jitsi-meet/images/1122-favicon.png:ro
     labels:
       - traefik.enable=true
       - traefik.docker.network=1122-virtual-campus-dev_default

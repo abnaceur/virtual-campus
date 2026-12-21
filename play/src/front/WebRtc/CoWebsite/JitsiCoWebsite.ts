@@ -3,7 +3,7 @@ import { get } from "svelte/store";
 import type { JitsiRoomConfigData } from "@workadventure/map-editor";
 import { requestedCameraState, requestedMicrophoneState } from "../../Stores/MediaStore";
 import LL from "../../../i18n/i18n-svelte";
-import jitsiIcon from "../../Components/images/jitsi.png";
+import jitsiIcon from "../../Components/images/1122-meet-logo.png";
 import { SimpleCoWebsite } from "./SimpleCoWebsite";
 
 export const JitsiConfig = z
@@ -78,6 +78,9 @@ export const mergeConfig = (config?: object) => {
 };
 
 export const defaultInterfaceConfig = {
+    APP_NAME: "1122 meet",
+    NATIVE_APP_NAME: "1122 meet",
+    PROVIDER_NAME: "1122",
     SHOW_CHROME_EXTENSION_BANNER: false,
     MOBILE_APP_PROMO: false,
 

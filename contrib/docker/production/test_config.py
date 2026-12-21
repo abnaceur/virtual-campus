@@ -28,6 +28,10 @@ class ProductionConfig(unittest.TestCase):
         self.assertEqual(self.services['play']['environment']['GATEWAY_AUTH_ENABLED'], 'true')
 
     def test_private_meetings(self):
+        portal = self.services['meet-portal']
+        self.assertIn('SECRET_JITSI_KEY', portal['environment'])
+        self.assertIn('meet-admin-data:/data', portal['volumes'])
+        self.assertIn('traefik.http.routers.meet-portal.rule=Host(`meet.1122.academy`) && (Path(`/`) || PathPrefix(`/_meet/`))', portal['labels'])
         for name in ['play', 'back']:
             self.assertEqual(self.services[name]['environment']['JITSI_PRIVATE_MODE'], 'true')
             self.assertIn('SECRET_JITSI_KEY', self.services[name]['environment'])
@@ -35,6 +39,8 @@ class ProductionConfig(unittest.TestCase):
         self.assertEqual(env['JWT_ALLOW_EMPTY'], '0')
         self.assertEqual(env['ENABLE_GUESTS'], '0')
         self.assertIn('token_affiliation', env['XMPP_MUC_MODULES'])
+        self.assertIn('meet_portal', env['XMPP_MUC_MODULES'])
+        self.assertEqual(self.services['prosody']['build']['context'], './production/prosody')
         self.assertEqual(self.services['jicofo']['environment']['ENABLE_AUTO_OWNER'], '0')
         self.assertEqual(self.services['jicofo']['environment']['JICOFO_ENABLE_AUTH'], '0')
         self.assertEqual(self.services['jitsi-web']['environment']['ENABLE_P2P'], '0')

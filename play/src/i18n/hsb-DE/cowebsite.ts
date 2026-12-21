@@ -5,7 +5,7 @@ const companion: DeepPartial<Translation["cowebsite"]> = {
     open: "wočinić",
     close: "začinić",
     bigBlueButton: "BigBlueButton",
-    jitsi: "Jitsi",
+    jitsi: "1122 meet",
 };
 
 export default companion;

@@ -8,7 +8,7 @@
     import RangeSlider from "../../Input/RangeSlider.svelte";
     import Select from "../../Input/Select.svelte";
     import InputCheckbox from "../../Input/InputCheckbox.svelte";
-    import jitsiPng from "../../images/jitsi.png";
+    import jitsiPng from "../../images/1122-meet-logo.png";
     import {
         ON_ACTION_TRIGGER_BUTTON,
         ON_ACTION_TRIGGER_ENTER,

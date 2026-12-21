@@ -10,10 +10,11 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = [str(ROOT/'scripts/production-compose.sh')]
 report = {'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip(), 'checked_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
 try:
+    expected_services = set(subprocess.check_output(COMPOSE+['config','--services'], text=True).split())
     for attempt in range(36):
         result = subprocess.run(COMPOSE+['ps','--format','json'],capture_output=True,text=True,check=True)
         rows = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
-        if len(rows) == 15 and all(row.get('Health') == 'healthy' for row in rows):
+        if {row['Service'] for row in rows} == expected_services and all(row.get('Health') == 'healthy' for row in rows):
             break
         time.sleep(5)
     else:

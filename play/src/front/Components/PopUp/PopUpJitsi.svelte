@@ -19,6 +19,6 @@
 <PopUpContainer reduceOnSmallScreen={true}>
     {message}
     <svelte:fragment slot="buttons">
-        <button class="btn btn-secondary btn-sm w-full max-w-96 justify-center" on:click={click}>Enter Jitsi</button>
+        <button class="btn btn-secondary btn-sm w-full max-w-96 justify-center" on:click={click}>Enter 1122 meet</button>
     </svelte:fragment>
 </PopUpContainer>

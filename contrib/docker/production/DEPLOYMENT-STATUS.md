@@ -4,7 +4,50 @@ Prepared from reviewed revision `8e40320e98322f8efbcead41239c4bb5564ec1f9` on br
 `deploy/production-1122-academy`. Deployed source revision: `dc97c9cbb870a69905936b6ddb0e18d3942a7cff`. Runtime image pins are recorded in
 [`deployed-images.json`](./deployed-images.json) and the private release lock. This is not yet an accepted production launch.
 
-## Verified on 2026-09-28
+## Invitation approval and attendance update on 2026-09-30
+
+- Added invitation links with name entry and an admin-controlled waiting list.
+  Requests have no Jitsi token until approved; rejected requests cannot join.
+  Links expire after 24 hours or when the admin ends the meeting.
+- Added the `meet_portal` module to an image extending pinned Jitsi Prosody.
+  It checks approval at every portal-room admission and prevents ordinary campus
+  tokens from bypassing approval in reserved `portal-` rooms. Campus rooms bypass
+  this additional check and retain their existing behavior.
+- Attendance is recorded from authenticated Prosody events and occupant snapshots,
+  with disk-backed retry and SQLite persistence in `meet-admin-data`. Reports
+  show self-reported names, UTC join/leave times and durations, including reconnects.
+  Waiting/rejected requests that never joined are separate from attendance.
+- Live browser acceptance passed admin login, guest waiting/approval/rejection,
+  participant-only role, actual server-recorded joins/leaves, ordinary campus room
+  creation, campus-token denial in portal rooms, meeting termination, admission-token
+  reuse denial and logout. Diagnostic meetings were removed afterward.
+- Two Node regression suites, three production config checks and the Lua admission/
+  retry/rapid-leave regression passed. Two-browser synthetic audio/video exchange
+  passed after deployment; this was on-host testing, not a new remote-network test.
+- Prosody was recreated with zero live rooms during deployment. Updated the
+  post-boot health checker to discover the configured service set, including the portal.
+
+## Meeting portal update verified on 2026-09-30
+
+- Added the separate `meet-portal` service on `/` and `/_meet/` at
+  `meet.1122.academy`; existing Jitsi services were not recreated.
+- Provisioned `abdeljalil@1122.academy` as the meeting administrator using a hidden
+  password prompt. Only its scrypt hash and session key are persisted in the private
+  `meet-admin-data` volume. This account does not grant Admin Space or Gateway roles.
+- Live Chromium checks passed: admin sign-in, room creation and joining as moderator,
+  logout, a non-moderator campus-style token starting a fresh room, and tokenless denial.
+- Existing two-browser Jitsi diagnostic passed moderator/participant roles and
+  synthetic audio/video exchange over JVB UDP 10000. This was on-host testing;
+  selected candidates used the Docker network. It does not replace remote-network
+  or human Gateway login verification.
+- Portal authentication regression and three production configuration tests passed.
+  All 16 production services were healthy after deployment.
+- Portal is an additive working-tree deployment on the recorded base revision.
+  Its image and source hashes are recorded separately in `deployed-images.json`;
+  the private release image lock also includes the portal. The base revision alone
+  does not contain this addition.
+
+## Original verification on 2026-09-28
 
 - Actual target: 192.0.2.25, hostname srv2006429, Ubuntu 26.04.1 LTS,
   16 GiB RAM, 193 GiB disk. No pre-existing Docker/web workload was found.
@@ -90,3 +133,44 @@ Prepared from reviewed revision `8e40320e98322f8efbcead41239c4bb5564ec1f9` on br
 
 Scope is four-person proximity groups plus separate Jitsi rooms; no LiveKit or
 Coturn. No production concurrency limit or universal network connectivity is claimed.
+
+## 1122 meet UI deployment — 2026-10-01
+
+The meeting portal now serves the redesigned login, meeting administration, invitations, and check-in email controls. Only `meet-portal` was rebuilt and recreated; credentials and meeting/attendance data remain in `meet-admin-data`. A private SQLite snapshot and credentials backup were taken in that volume before the additive migration. The deployed image is pinned in `deployed-images.json` and the portal-only `meet-ui-release.json` override. Live login and authenticated meeting admin pages were verified at desktop (1280px) and mobile (390px) widths, including loaded logo/CSS and no horizontal overflow. Three portal regression tests passed.
+
+Recreate this deployed UI with the current image lock (the base revision image predates the UI):
+
+```sh
+docker compose --env-file contrib/docker/.env.production \
+  -f contrib/docker/docker-compose.prod.yaml \
+  -f contrib/docker/production/deployed-images.json \
+  up -d --no-build --no-deps meet-portal
+```
+
+Campus frontend and meeting-server branding changes in the workspace are not part of this portal-only deployment.
+
+## Presentation mode and Q&A — 2026-10-01
+
+Rebuilt and deployed `meet-portal` and `prosody` with the additive presentation/Q&A changes after confirming there were no active conference rooms. Private credentials and SQLite data were backed up before migration. Both runtime images are pinned in `deployed-images.json` and `meet-presentation-release.json`. Existing meeting permissions default to discussion mode. Portal tests cover guest approval, denied/closed messaging, settings ownership and persistence; Prosody tests cover the administrator audio whitelist, notifications to Jicofo, blocked native audio overrides/public/private chat, and ordinary room isolation. The live two-browser regression confirms moderator audio, participant mute enforcement, opening/closing Q&A, reconnect restrictions, and restoring discussion mode.
+
+The earlier portal-only UI deployment is superseded by this release. Use the current image lock for recreations:
+
+```sh
+docker compose --env-file contrib/docker/.env.production \
+  -f contrib/docker/docker-compose.prod.yaml \
+  -f contrib/docker/production/deployed-images.json \
+  up -d --no-build --no-deps meet-portal prosody
+```
+
+## Meeting co-admins — 2026-10-01
+
+The meeting creator can promote/remove approved participants and create/revoke single-use co-admin links. Co-admins are scoped to the meeting, can speak during presentations and manage admission/Q&A/attendance, and cannot create platform meetings or assign/end other meetings. Unused links expire with the meeting; tokens are hashed and redemption is atomic. Role changes synchronize native MUC affiliation/audio permissions and refresh the participant’s view. Native role-grant and co-admin end-conference commands are blocked.
+
+Deployed `meet-portal` and `prosody` after confirming zero active rooms and taking a private credentials/SQLite backup. The current image IDs are recorded in `deployed-images.json` and `meet-coadmins-release.json`; both services are healthy. Five portal regression tests and Prosody role/presentation tests pass. The live multi-browser check confirmed participant promotion and microphone access, single-use invitation acceptance, co-admin approval/Q&A control, reconnect persistence, removal restoring mute restrictions, invitation revocation, and denied platform meeting creation. Previous UI/presentation override files now point at this release to avoid reverting these features.
+
+
+## Meeting schedules, pagination and removal — 2026-10-01
+
+Deployed the portal-only scheduling update after taking a private credentials and SQLite snapshot. An additive start-time migration preserves existing meeting invitations and end times. Guest admission and existing sessions follow the configured UTC start/end window; the creator can enter outside the window until manual expiry/deletion. Meeting co-admins can join before the start and retain the existing scheduled-end limit. Manual expiry closes access for everyone and keeps reports. Confirmed deletion removes associated invitations, attendance, requests and messages, and invalidates existing sessions.
+
+All/Open/Scheduled/Archived meeting lists paginate at 10 records; attendance report lists paginate independently at 25. Six portal regression tests and three configuration checks passed. A live browser check verified that the creator joins a future conference, early guest requests are rejected, the admin form fits a 390px screen, lists paginate, expiry closes the room, and archived removal invalidates the link. All diagnostic meetings were removed. Portal and Prosody are healthy. Current image pins are recorded in `deployed-images.json` and `meet-schedule-release.json`; earlier override files point to the current portal to avoid reverting it.

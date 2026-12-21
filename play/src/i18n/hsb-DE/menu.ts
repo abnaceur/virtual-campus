@@ -65,7 +65,7 @@ const menu: DeepPartial<Translation["menu"]> = {
         notifications: "powěsće",
         enablePictureInPicture: "wobraz-we-wobrazu aktiwěrować",
         chatSounds: "zwuki chata",
-        cowebsiteTrigger: "Kóždy raz so naprašować, prjedy hač so webstrony abo Jitsi Meet rumy wotewrje",
+        cowebsiteTrigger: "Kóždy raz so naprašować, prjedy hač so webstrony abo 1122 meet rumy wotewrje",
         ignoreFollowRequest: "Ignoruj naprašowanja wo sćěhowanje wot druhich wužiwarjow",
         proximityDiscussionVolume: "hłošnosć diskusijow w bliskosći",
         blockAudio: "wokolne zwuki a hudźbu blokować",

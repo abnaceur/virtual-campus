@@ -42,7 +42,7 @@
       "pull_policy": "never"
     },
     "prosody": {
-      "image": "jitsi/prosody@sha256:f3ff368a016b8e4ec2d3e6d84c007672d0ac4b0358ccd915c7219091fda48730",
+      "image": "sha256:3bd8469ffe1e107fffb1fabfcc10d8af13d5c629b92cc3c5a383549b79ad7b1e",
       "pull_policy": "never"
     },
     "redis": {
@@ -60,6 +60,84 @@
     "virtual-campus-db": {
       "image": "postgres@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54",
       "pull_policy": "never"
+    },
+    "meet-portal": {
+      "image": "sha256:01ed3de4d5d6bfdc7f0adc3d11b36251d50d4a70d410b163b6242303ebe56787",
+      "pull_policy": "never"
     }
+  },
+  "x-meet-portal-update": {
+    "date": "2026-09-30",
+    "source": "additive working-tree deployment on x-source-revision; invitation approval and attendance included",
+    "sha256": {
+      "contrib/docker/admin-space/meet-portal.js": "81366b019a267048b7db069e151dc2a97cbbee77ee0cff99db47f0a169c4bde7",
+      "contrib/docker/admin-space/meet-rooms.js": "8b5b9048d9343efb9a02f8f6a15ff4cecc8695ea58e432cd780f86a32bf93bfa",
+      "contrib/docker/admin-space/meet-store.js": "99f1f4e97d602ae181c2fd18ed0c9459cc963dc70bfdccb3b0a4088cd1d6c057",
+      "contrib/docker/admin-space/Dockerfile": "94bc2a63bf0433bf2dd5a1456163264bfc0649f81eef12fdc85cb9e656ae96bc",
+      "contrib/docker/admin-space/package-lock.json": "5514671a40d813d020ff17fa19d60645e0d17e767fc7662ade02215d8b5594d9",
+      "contrib/docker/production/prosody/Dockerfile": "18f4a26ee8a6d4bf296e417c42b375a620dd9924e348693e227e50412e99e0ce",
+      "contrib/docker/production/prosody/mod_meet_portal.lua": "5c3bd9c916c52bf6b53b349aee7a9a3d8e507115879b2bf7a8a76a08e23badd6",
+      "contrib/docker/docker-compose.prod.yaml": "d3d703b68e5469d431eccd3cf9d9917feb8655305ad2b2664f85459d8b656a71"
+    }
+  },
+  "x-meet-ui-update": {
+    "date": "2026-10-01",
+    "source": "additive working-tree UI deployment on x-source-revision; only meet-portal recreated",
+    "image": "sha256:102d623315badcc4a507f8a0c861f3d771da36c75a28c7bf245aa34adc9cbd7b",
+    "sha256": {
+      "contrib/docker/admin-space/meet-portal.js": "e6526a442c54a88f7d44d00d51befb971fc24a624711061a81c403e92e2a891d",
+      "contrib/docker/admin-space/meet-rooms.js": "71d4bec6c3d1b8ed96313469ef10060ee819f7bc3c387258ea5d455edd79b870",
+      "contrib/docker/admin-space/meet-store.js": "fef65ecd7e74bf9786bdc8d29b79bc5c0754c9250eb5d0083f980b46cc9e876c",
+      "contrib/docker/admin-space/public/meet.css": "4235484a5ebe68b8f2fe136b2fa08d48b466ea585d343c88f2688f5c7c174e6c",
+      "contrib/docker/admin-space/public/1122-meet-logo.png": "6753a51b132f8496f7d1565b197731deb16046844f066bad4fd4bfff8d100f3f"
+    },
+    "verification": "Live login and authenticated admin checked at 1280px and 390px; meeting tests pass; private data volume preserved"
+  },
+  "x-meet-presentation-update": {
+    "date": "2026-10-01",
+    "source": "additive working-tree deployment on x-source-revision; only meet-portal and prosody recreated with no active MUC rooms",
+    "images": {
+      "meet-portal": "sha256:2d91447c3b1d828db56d238d4eb53395e83554b128b53c20763463b9615192e8",
+      "prosody": "sha256:c4c70e81977aa4e6a31b01b5be19ed33320eb27228d8d1c5ef58ade3d0b95db8"
+    },
+    "sha256": {
+      "contrib/docker/admin-space/meet-portal.js": "e6526a442c54a88f7d44d00d51befb971fc24a624711061a81c403e92e2a891d",
+      "contrib/docker/admin-space/meet-rooms.js": "a332ec253a3bd20a412928fe176ff02e69063073ab37e89e2aca70d1f7b655a9",
+      "contrib/docker/admin-space/meet-store.js": "43abb588c028fd327bb5210f0a5edda4b2062e469a50ce55ed7528cf60ba127a",
+      "contrib/docker/admin-space/public/meet.css": "2395a5a36e46265726d7426e0927e0f8463ee872be3fc67a580a344e0b3703d8",
+      "contrib/docker/production/prosody/mod_meet_portal.lua": "9a07691f74c8d4c84820e7b03e8d50e08171482831467dbc242cb9cf1b9334fc"
+    },
+    "verification": "Portal regression tests, Prosody policy tests and live two-browser presentation/Q&A/reconnect check passed."
+  },
+  "x-meet-coadmins-update": {
+    "date": "2026-10-01",
+    "source": "additive working-tree deployment on x-source-revision; meet-portal and prosody updated with no active rooms",
+    "images": {
+      "meet-portal": "sha256:f78c52c9322e0043007041808a594ecbacdaa3f76de3e9712a4e1baab8b46c51",
+      "prosody": "sha256:3bd8469ffe1e107fffb1fabfcc10d8af13d5c629b92cc3c5a383549b79ad7b1e"
+    },
+    "sha256": {
+      "contrib/docker/admin-space/meet-portal.js": "e6526a442c54a88f7d44d00d51befb971fc24a624711061a81c403e92e2a891d",
+      "contrib/docker/admin-space/meet-rooms.js": "c710ded77308b02acf9b2ef1ebbd5e4d5d6211b473674b17c37618260671d2bd",
+      "contrib/docker/admin-space/meet-store.js": "556de714d6a462b3f7509e5f24fdf7733d6482836138444b43d498cfa2e48373",
+      "contrib/docker/admin-space/meet-coadmins.js": "4fcdad2cf7424321f0a0f9aae56ceab7a94080a2e6cb9c1d43592f37a985b62d",
+      "contrib/docker/admin-space/public/meet.css": "9c3a37163faf0213a7e0a3802f4564400944b4e57a0586a8b8a3c9a9bd706fc4",
+      "contrib/docker/production/prosody/mod_meet_portal.lua": "2dc4697658f5e7b9e9c0ab566f6b75ac60a64898936258b09133075daf547f09"
+    },
+    "verification": "Five portal regression tests, Prosody role/audio/native-command tests and live multi-browser promotion/invitation/removal/reconnect/QA checks passed."
+  },
+  "x-meet-scheduling-update": {
+    "date": "2026-10-01",
+    "source": "additive working-tree deployment; only meet-portal recreated after private credentials/SQLite backup",
+    "image": "sha256:01ed3de4d5d6bfdc7f0adc3d11b36251d50d4a70d410b163b6242303ebe56787",
+    "sha256": {
+      "contrib/docker/admin-space/meet-portal.js": "e6526a442c54a88f7d44d00d51befb971fc24a624711061a81c403e92e2a891d",
+      "contrib/docker/admin-space/meet-store.js": "992fca15f9bb31ea7dfe012ad06c888188351c5dd39e89cf0848810d26f42c5a",
+      "contrib/docker/admin-space/meet-rooms.js": "a43d6a9af031f446d2dc52cbe383a6ccdb9ba4b41dbde1b9d64b5fe6f7d671be",
+      "contrib/docker/admin-space/meet-management.js": "33b4b12d106da707213e887769f773fa530b7b33dcb45a67d0f1cb7d19d394c9",
+      "contrib/docker/admin-space/meet-coadmins.js": "7cb8942bb3a52fd2f3a01b6e3451bb3d792fc4ebef54dc0dca2724a8fef0bb6a",
+      "contrib/docker/admin-space/public/meet.css": "713c47a0a500c56fcc971cf8809c9489769752a49f8e857201c86e4c354b786b"
+    },
+    "verification": "Six portal regression tests and three configuration checks pass. Live browser verified future creator admission, blocked early guests, mobile layout, pagination, expiry and archived deletion; diagnostic meetings removed."
   }
 }

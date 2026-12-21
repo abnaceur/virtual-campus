@@ -427,6 +427,37 @@ services:
     - traefik.http.routers.map-storage.tls.certresolver=myresolver
     - traefik.http.routers.map-storage.priority=110
     - traefik.http.services.map-storage.loadbalancer.server.port=3000
+  meet-portal:
+    build:
+      context: ./admin-space
+    image: 1122-meet-portal:${RELEASE_REVISION:?Set committed release SHA}
+    command: [node, meet-portal.js]
+    init: true
+    restart: unless-stopped
+    environment:
+      SECRET_JITSI_KEY: ${SECRET_JITSI_KEY:?SECRET_JITSI_KEY is required}
+      MEET_ADMIN_FILE: /data/admin.json
+    volumes:
+    - meet-admin-data:/data
+    networks:
+    - internal
+    labels:
+    - traefik.enable=true
+    - traefik.docker.network=${COMPOSE_PROJECT_NAME}_internal
+    - traefik.http.routers.meet-portal.rule=Host(`meet.1122.academy`) && (Path(`/`) || PathPrefix(`/_meet/`))
+    - traefik.http.routers.meet-portal.priority=200
+    - traefik.http.routers.meet-portal.entrypoints=websecure
+    - traefik.http.routers.meet-portal.tls.certresolver=myresolver
+    - traefik.http.routers.meet-portal.service=meet-portal
+    - traefik.http.services.meet-portal.loadbalancer.server.port=3004
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3004/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options: *id001
   jitsi-web:
     init: true
     restart: unless-stopped
@@ -462,6 +493,11 @@ services:
     - jitsi-web-config:/config
     - jitsi-web-storage:/storage
     - jitsi-transcripts:/usr/share/jitsi-meet/transcripts
+    - ./production/meet-branding/custom-interface_config.js:/config/custom-interface_config.js:ro
+    - ./production/meet-branding/custom-config.js:/config/custom-config.js:ro
+    - ./production/meet-branding/title.html:/usr/share/jitsi-meet/title.html:ro
+    - ./admin-space/public/1122-meet-logo.png:/usr/share/jitsi-meet/images/1122-meet-logo.png:ro
+    - ./admin-space/public/favicon.png:/usr/share/jitsi-meet/images/1122-favicon.png:ro
     labels:
     - traefik.enable=true
     - traefik.docker.network=${COMPOSE_PROJECT_NAME}_internal
@@ -486,7 +522,9 @@ services:
   prosody:
     init: true
     restart: unless-stopped
-    image: jitsi/prosody:stable-10978@sha256:f3ff368a016b8e4ec2d3e6d84c007672d0ac4b0358ccd915c7219091fda48730
+    build:
+      context: ./production/prosody
+    image: 1122-prosody:${RELEASE_REVISION:?Set committed release SHA}
     environment:
       XMPP_SERVER: prosody
       XMPP_DOMAIN: meet.1122.academy
@@ -508,7 +546,7 @@ services:
       JVB_AUTH_USER: jvb
       JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:?JVB_AUTH_PASSWORD is required}
       TZ: ${TZ:-Asia/Dubai}
-      XMPP_MUC_MODULES: token_affiliation
+      XMPP_MUC_MODULES: token_affiliation,meet_portal
       TOKEN_AFFILIATION_LOG_LEVEL: warn
     expose:
     - '5222'
@@ -655,6 +693,7 @@ networks:
   internal:
     driver: bridge
 volumes:
+  meet-admin-data: null
   admin-data: null
   oauth-runtime: null
   redisdata: null

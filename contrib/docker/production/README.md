@@ -34,12 +34,12 @@ chmod 600 contrib/docker/.env.production
 # Edit verified endpoints/client credentials in a private terminal, never in Git.
 ./scripts/production-compose.sh config --quiet
 ./scripts/production-compose.sh build
-./scripts/production-compose.sh pull reverse-proxy redis virtual-campus-db icon prosody jicofo jvb jitsi-web
+./scripts/production-compose.sh pull reverse-proxy redis virtual-campus-db icon jicofo jvb jitsi-web
 ./scripts/production-compose.sh up -d redis virtual-campus-db
 ./scripts/production-compose.sh up -d back map-storage uploader icon admin-space oauth-guard maps
 ./scripts/production-compose.sh up -d play
 # Verify migrations and app readiness before public launch.
-./scripts/production-compose.sh up -d prosody jicofo jvb jitsi-web reverse-proxy
+./scripts/production-compose.sh up -d meet-portal prosody jicofo jvb jitsi-web reverse-proxy
 ./scripts/production-admin.sh
 python3 scripts/production-lock-images.py
 ```
@@ -117,6 +117,76 @@ holder host privileges. See the pinned upstream [Prosody module](https://github.
 and [Jicofo configuration](https://github.com/jitsi/docker-jitsi-meet/blob/stable-10978/jicofo/rootfs/defaults/jicofo.conf).
 
 ## Map and media scope
+
+### Public meeting administrator
+
+`meet-portal` serves only `/` and `/_meet/` on `meet.1122.academy`. The existing
+Jitsi service still handles room URLs, assets and XMPP. Campus tokens and room
+creation permissions are unchanged. Anonymous Jitsi access remains disabled.
+
+Build and start the portal and its Prosody extension with
+`./scripts/production-compose.sh up -d --build meet-portal prosody`. Plan a quiet
+window when updating Prosody, since recreating it disconnects active conferences.
+The Prosody image extends the pinned upstream image with `mod_meet_portal.lua`.
+For first setup, run `python3 scripts/production-meet-admin.py` on the deployment
+host and enter the email and password at its hidden prompts. This identity is
+separate from Admin Space and Gateway identities. Reprovisioning invalidates
+previous portal sessions. Never put passwords in Git or shell arguments.
+
+The meeting creator can assign approved participants as **meeting co-admins** from the sidebar’s participant selector, and remove that role later. The creator can also generate a single-use co-admin invitation and share it privately; the recipient enters their name (and Apply email for check-in meetings) and joins directly as a co-admin. Unused links can be revoked and expire with the meeting. Invitation tokens are stored only as hashes, and link acceptance is transactional to prevent double redemption. No email is sent automatically.
+
+Co-admins have controls for that meeting only: they can speak in presentation mode, admit or decline ordinary participants, manage speaking/Q&A settings, post messages, and view attendance. They cannot create platform meetings, assign more co-admins, revoke peer co-admins, or end the meeting. The creator retains those controls. Role changes are enforced by the portal and Prosody and refresh the affected participant’s meeting view automatically. Permission changes synchronize to other co-admins’ forms while preserving unsaved edits. Native moderator role grants/demotions and co-admin end-conference commands cannot bypass creator control. Co-admin access ends with the meeting or when the creator removes the role.
+
+Run `scripts/production-meet-coadmins-browser.cjs` with `{email,password}` JSON on stdin (Playwright required) to check live promotion, direct invitation, participant approval, reconnect, demotion, invitation revocation and platform isolation. The current co-admin runtime images are pinned in `production/deployed-images.json` and `production/meet-coadmins-release.json`; include the image lock as the last Compose override when recreating services.
+
+The admin can select **Only admins can speak** when creating a meeting or change it in the meeting sidebar under **Meeting permissions**. Participants join muted and cannot unmute; the server enforces an audio moderation whitelist through Jicofo. Normal discussion meetings retain their existing microphone and chat behavior. In presentation mode, native public/private chat is blocked and questions use the portal Q&A panel. **Open Q&A messaging** opens guest text messages; closing it immediately rejects new guest messages. Admins can post announcements even while guest messaging is closed. Messages are visible to all approved participants, survive reconnects, and are stored in the private meeting database (latest 100 displayed, latest 1000 retained per meeting). Presentation/Q&A settings survive restarts. Pending or revoked guests cannot post or read messages.
+
+Run `scripts/production-meet-presentation-browser.cjs` with Playwright available and `{email,password}` JSON on stdin for the operator regression. It verifies moderation, Q&A opening/closing, reconnects, native override rejection, and return to normal discussion. For recreations of the working-tree presentation release, include `production/deployed-images.json` or `production/meet-presentation-release.json` as the last Compose override; the base revision image predates these changes.
+
+The creation form accepts a UTC start and end date/time. Guests cannot request admission before the start, and approved guests are removed after the end by the existing server synchronization. The creator can enter before or after that window until manually expiring or deleting the meeting. Meeting co-admins can enter before the start, but their access still ends at the scheduled end. Manual **Expire meeting** closes access for everyone and preserves reports. **Delete meeting** or **Remove archived meeting** opens a confirmation form before permanently removing the room and associated invitations, requests, messages and attendance.
+
+The admin workspace offers All, Open, Scheduled and Archived filters with 10 meetings per page, including meetings beyond the previous 100-record limit. Attendance reports paginate participant totals, visits, check-in emails and requests separately at 25 items per page; totals cover the complete meeting. Run `scripts/production-meet-scheduling-browser.cjs` with a short-lived `{adminCookie}` on stdin for the live scheduling/list/removal regression. Recreate the portal using `production/deployed-images.json` or `production/meet-schedule-release.json` as the last Compose override.
+
+The admin creates a meeting with a unique room and invitation link. Anyone holding
+that invitation can enter a name and request access; only the admin can accept or
+reject requests in the sidebar. No guest JWT is issued while a request is pending
+or denied. Approval grants a five-minute admission token scoped to the room with
+participant privileges. Existing sessions can continue beyond token expiry; an
+approved guest can reopen the invitation to obtain a fresh token while the meeting
+remains active. Guest invitations work only within the configured UTC start/end window, or until the creator manually expires/deletes the meeting. The creation form defaults to an immediate start and a 24-hour window; existing invitations keep their original end times.
+Ending a meeting revokes existing guests and disables subsequent admission,
+including previously issued tokens. Server enforcement and removal updates run
+every three seconds. Campus room creation and permissions remain unchanged.
+
+Portal rooms use the reserved `portal-` namespace. The Prosody module requires
+portal-issued identity claims and checks current approval at every admission;
+ordinary campus tokens cannot bypass approval in these rooms. Anonymous XMPP
+access stays disabled. The module sends authenticated join/leave events and
+occupant snapshots to an internal portal endpoint. This path is not routed publicly.
+Pending events are stored on disk in the existing Prosody config volume and retried;
+signed messages, idempotent session records and snapshots handle duplicate delivery
+and disconnects. If admission checks cannot reach the portal, access fails closed
+for portal rooms. Campus rooms do not depend on these checks.
+
+The admin's meeting list retains attendance reports with guest names, join and
+leave times in UTC, per-visit duration and total duration across reconnects.
+Names are self-reported, not verified identities. Approved requests that never
+joined and rejected requests are listed separately. Network interruptions are
+recorded when detected; stale connections show an unavailable status until a
+server snapshot reconciles them. Attendance is not collected for unrelated campus
+rooms or for meetings held before this update.
+
+Credentials are scrypt-hashed and reports live in SQLite under the private
+`meet-admin-data` volume, included by the production backup script. Preserve this
+volume and `jitsi-prosody-config` during upgrades. The portal uses secure cookies,
+origin checks and request rate limits. Refresh the release image lock after deployment.
+
+Run `scripts/production-meet-browser.cjs` to test login, invitations, waiting,
+approval/rejection, server attendance, ordinary campus room creation, portal room
+isolation, ending/revoking a meeting and logout. Supply Playwright through `NODE_PATH`
+and credentials as JSON on stdin (`email` and `password`), using a hidden password
+prompt. `PLAYWRIGHT_CHROMIUM_EXECUTABLE` optionally selects existing Chromium.
+The separate `production-jitsi-browser.cjs` checks two-browser media and roles.
 
 The canonical bundled map is `maps/1122-maps/my-map/map-1122-campus.json` and its
 `src/assets` directory. The production image copies only those public files,

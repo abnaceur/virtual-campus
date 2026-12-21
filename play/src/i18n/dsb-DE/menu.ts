@@ -65,7 +65,7 @@ const menu: DeepPartial<Translation["menu"]> = {
         notifications: "Powěźeńki",
         enablePictureInPicture: "Wobraz-we-wobrazu aktiwěrowaś",
         chatSounds: "Zwuki chata",
-        cowebsiteTrigger: "Kuždy raz se pšašaś, pjerwjej nježli webboki abo Jitsi-Meet-śpy se wótcyniju",
+        cowebsiteTrigger: "Kuždy raz se pšašaś, pjerwjej nježli webboki abo 1122 meet-śpy se wótcyniju",
         ignoreFollowRequest: "Ignorěruj pšosby wó slědowanje wót drugich wužywarjow",
         proximityDiscussionVolume: "Głośnosć diskusijow w bliskosći",
         blockAudio: "Wokolne zwuki a muziku blokěrowaś",

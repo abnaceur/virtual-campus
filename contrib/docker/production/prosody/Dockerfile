@@ -1,0 +1,2 @@
+FROM jitsi/prosody:stable-10978@sha256:f3ff368a016b8e4ec2d3e6d84c007672d0ac4b0358ccd915c7219091fda48730
+COPY mod_meet_portal.lua /prosody-plugins/mod_meet_portal.lua

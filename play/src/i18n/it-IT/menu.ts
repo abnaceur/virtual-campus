@@ -66,7 +66,7 @@ const menu: DeepPartial<Translation["menu"]> = {
         notifications: "Notifiche",
         enablePictureInPicture: "Abilita picture-in-picture",
         chatSounds: "Suoni chat",
-        cowebsiteTrigger: "Chiedi sempre prima di aprire siti web e stanze Jitsi Meet",
+        cowebsiteTrigger: "Chiedi sempre prima di aprire siti web e stanze 1122 meet",
         ignoreFollowRequest: "Ignora richieste di seguire altri utenti",
         proximityDiscussionVolume: "Volume discussione di prossimità",
         blockAudio: "Blocca suoni ambientali e musica",

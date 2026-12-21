@@ -4,7 +4,7 @@ const cowebsite: BaseTranslation = {
     open: "Abrir",
     close: "Fechar",
     bigBlueButton: "BigBlueButton",
-    jitsi: "Jitsi",
+    jitsi: "1122 meet",
 };
 
 export default cowebsite;

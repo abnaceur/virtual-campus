@@ -5,7 +5,7 @@
     import { notificationPlayingStore } from "../../Stores/NotificationStore";
     import microphoneOffImg from "../images/mic.svg";
     import cameraOffImg from "../images/cam.svg";
-    import jistiImg from "../images/jitsi.png";
+    import jistiImg from "../images/1122-meet-logo.png";
     import waImg from "../images/icon-workadventure-white.png";
     import AreaToolImg from "../images/icon-tool-area.png";
     import megaphoneImg from "./images/megaphone.svg";

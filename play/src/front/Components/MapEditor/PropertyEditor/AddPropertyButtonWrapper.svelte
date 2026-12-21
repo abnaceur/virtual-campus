@@ -11,7 +11,7 @@
     import excalidrawSvg from "../../images/applications/icon_excalidraw.svg";
     import cardsPng from "../../images/applications/icon_cards.svg";
     import tldrawsJpeg from "../../images/applications/icon_tldraw.jpeg";
-    import jitsiPng from "../../images/jitsi.png";
+    import jitsiPng from "../../images/1122-meet-logo.png";
     import LL from "../../../../i18n/i18n-svelte";
     import { connectionManager } from "../../../Connection/ConnectionManager";
     import { extensionModuleStore } from "../../../Stores/GameSceneStore";

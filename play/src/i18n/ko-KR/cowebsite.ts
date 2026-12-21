@@ -5,7 +5,7 @@ const cowebsite: DeepPartial<Translation["cowebsite"]> = {
     open: "열기",
     close: "닫기",
     bigBlueButton: "BigBlueButton",
-    jitsi: "Jitsi",
+    jitsi: "1122 meet",
 };
 
 export default cowebsite;

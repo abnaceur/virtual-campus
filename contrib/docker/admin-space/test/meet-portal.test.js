@@ -1,0 +1,71 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { createApp, provision } = require('../meet-portal');
+
+test('meeting portal enforces authentication, CSRF, room scope and expiring sessions', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'meet-test-'));
+  const credentialFile = path.join(directory, 'admin.json');
+  const email = 'operator@example.com';
+  const password = 'test-only-long-password';
+  const signingSecret = 'test-only-signing-secret-with-32-characters';
+  const origin = 'https://meet.1122.academy';
+  let time = Date.now();
+  provision(credentialFile, email, password);
+  assert.ok(!fs.readFileSync(credentialFile, 'utf8').includes(password));
+  assert.equal(fs.statSync(credentialFile).mode & 0o777, 0o600);
+  const app = createApp({ credentialFile, signingSecret, origin, now: () => time });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => { server.close(); app.locals.meetings.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const request = (url, body, cookie, requestOrigin = origin) => fetch(base + url, {
+    method: body ? 'POST' : 'GET', redirect: 'manual',
+    headers: { ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded', origin: requestOrigin } : {}), ...(cookie ? { cookie } : {}) },
+    ...(body ? { body: new URLSearchParams(body) } : {})
+  });
+  assert.equal((await request('/')).status, 200);
+  assert.equal((await request('/_meet/rooms', {room: 'team-meeting'})).status, 302);
+  assert.equal((await request('/_meet/login', {email, password}, '', 'https://evil.example')).status, 403);
+  assert.equal((await request('/_meet/login', {email, password: 'wrong'})).status, 401);
+  assert.equal((await request('/_meet/login', {email: 'someone@example.com', password})).status, 401);
+  const login = await request('/_meet/login', {email, password});
+  assert.equal(login.status, 302);
+  const setCookie = login.headers.get('set-cookie');
+  for (const flag of ['Secure', 'HttpOnly', 'SameSite=Strict', 'Path=/']) assert.ok(setCookie.includes(flag));
+  const cookie = setCookie.split(';')[0];
+  assert.equal((await request('/_meet/', null, cookie)).status, 200);
+  assert.equal((await request('/_meet/rooms', {room: '</script>'}, cookie)).status, 400);
+  const meeting = await request('/_meet/rooms', {room: 'Team-Meeting'}, cookie);
+  assert.equal(meeting.status, 302);
+  const meetingPage = await request(meeting.headers.get('location'), null, cookie);
+  assert.equal(meetingPage.headers.get('cache-control'), 'no-store');
+  assert.equal(meetingPage.headers.get('referrer-policy'), 'same-origin');
+  const html = await meetingPage.text();
+  const jwt = html.match(/jwt:"([^"]+)"/)[1];
+  const [header, body, signature] = jwt.split('.');
+  assert.equal(signature, crypto.createHmac('sha256', signingSecret).update(header + '.' + body).digest('base64url'));
+  const claims = JSON.parse(Buffer.from(body, 'base64url'));
+  assert.ok(claims.room.startsWith('portal-'));
+  assert.equal(claims.context.user.portal, true);
+  assert.equal(claims.sub, 'meet.1122.academy');
+  assert.equal(claims.iss, '1122-virtual-campus');
+  assert.equal(claims.aud, 'jitsi');
+  assert.equal(claims.context.user.moderator, true);
+  assert.equal(claims.exp - claims.iat, 300);
+  assert.equal((await request('/_meet/', null, cookie + 'tampered')).status, 302);
+  assert.equal((await request('/_meet/logout', {}, cookie)).status, 302);
+  assert.equal((await request('/_meet/', null, cookie)).status, 302);
+  const secondLogin = await request('/_meet/login', {email, password});
+  const secondCookie = secondLogin.headers.get('set-cookie').split(';')[0];
+  time += 9 * 60 * 60 * 1000;
+  assert.equal((await request('/_meet/', null, secondCookie)).status, 302);
+  time -= 9 * 60 * 60 * 1000;
+  provision(credentialFile, email, 'replacement-password-for-test');
+  assert.equal((await request('/_meet/', null, secondCookie)).status, 302);
+  for (let n = 0; n < 8; n++) await request('/_meet/login', {email, password: 'wrong'});
+  assert.equal((await request('/_meet/login', {email, password})).status, 429);
+});
