@@ -554,6 +554,38 @@ export const EnvironmentVariables = z.object({
         .optional()
         .transform((val) => toNumber(val, 180))
         .describe("Seconds after the last attendance heartbeat before an active session is expired."),
+    VC_GATEWAY_ATTENDANCE_ENABLED: BoolAsString.optional()
+        .transform((val) => toBool(val, false))
+        .describe("Synchronize calculated cursus-session attendance to the P2P Gateway."),
+    VC_GATEWAY_BASE_URL: z
+        .string()
+        .url()
+        .or(z.literal(""))
+        .optional()
+        .transform(emptyStringToUndefined)
+        .describe("P2P Gateway API base URL including the /v1 prefix."),
+    VC_GATEWAY_TOKEN_URL: z
+        .string()
+        .url()
+        .or(z.literal(""))
+        .optional()
+        .transform(emptyStringToUndefined)
+        .describe("P2P Gateway OAuth token endpoint."),
+    VC_GATEWAY_CLIENT_ID: z.string().optional().transform(emptyStringToUndefined),
+    VC_GATEWAY_CLIENT_SECRET: z.string().optional().transform(emptyStringToUndefined),
+    VC_GATEWAY_ATTENDANCE_CLIENT_ID: z.string().optional().transform(emptyStringToUndefined),
+    VC_GATEWAY_ATTENDANCE_CLIENT_SECRET: z.string().optional().transform(emptyStringToUndefined),
+    VC_GATEWAY_TOKEN_AUTH_METHOD: z
+        .enum(["client_secret_post", "client_secret_basic"])
+        .optional()
+        .default("client_secret_post"),
+    VC_GATEWAY_ATTENDANCE_SCOPE: z.string().optional().default("virtual-campus.attendance.write"),
+    VC_GATEWAY_ATTENDANCE_BATCH_SIZE: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 100))
+        .describe("Maximum attendance records sent to Gateway in one request."),
+    VC_GATEWAY_ATTENDANCE_SYNC_INTERVAL_MS: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 15000))
+        .describe("Interval between attendance outbox delivery attempts."),
 });
 
 export type EnvironmentVariables = z.infer<typeof EnvironmentVariables>;

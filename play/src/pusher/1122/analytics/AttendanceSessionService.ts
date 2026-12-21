@@ -94,9 +94,13 @@ export class AttendanceSessionService {
         return sessionId;
     }
 
-    public markJoined(sessionId: string | undefined): void {
+    public async markJoined(sessionId: string | undefined): Promise<void> {
         if (!sessionId) return;
-        this.detach(analyticsRepository.markSessionJoined(sessionId), "1122 analytics: failed to mark session joined");
+        try {
+            await analyticsRepository.markSessionJoined(sessionId);
+        } catch (error) {
+            console.warn("1122 analytics: failed to mark session joined", error);
+        }
     }
 
     public startHeartbeat(socketData: SocketData): void {

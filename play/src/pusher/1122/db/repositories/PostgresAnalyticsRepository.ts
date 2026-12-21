@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import pg from "pg";
 import type {
     AttendanceDashboard,
@@ -23,6 +23,8 @@ import type {
     LearnerIntervention,
     LearnerRiskSnapshot,
     AssignedLearnerRosterEntry,
+    GatewayAttendanceDailyRecord,
+    GatewayAttendanceOutboxItem,
 } from "../../analytics/AnalyticsTypes";
 import type {
     AnalyticsRepository,
@@ -33,6 +35,7 @@ import type {
 import {
     affectedLocalDates,
     aggregateDailyAttendance,
+    aggregateGatewayAttendance,
     localDateStartUtc,
     mergeIntervals,
     splitIntervalByLocalDate,
@@ -62,6 +65,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
             await this.pool.query(fs.readFileSync(path.join(migrationsDirectory, migrationFile), "utf8"));
         }
         await this.backfillAttendanceV2IfNeeded();
+        await this.backfillGatewayAttendanceOutboxIfNeeded();
         await this.seedTagDefinitions(PREDEFINED_1122_TAGS);
     }
 
@@ -166,7 +170,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     }
 
     public async heartbeatSession(sessionId: string, patch: Partial<CampusAttendanceSession>): Promise<void> {
-        await this.pool.query(
+        const result = await this.pool.query(
             `WITH updated AS (
                 UPDATE vc_attendance_sessions
                 SET last_camera_state = COALESCE($2, last_camera_state),
@@ -180,12 +184,13 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
                     position_y = COALESCE($10, position_y),
                     updated_at = now()
                 WHERE session_id = $1 AND ended_at IS NULL
-                RETURNING user_uuid, last_seen_at
+                RETURNING user_uuid, COALESCE(connected_at, started_at) AS started_at, last_seen_at
              )
              UPDATE vc_users
              SET last_seen_at = GREATEST(vc_users.last_seen_at, updated.last_seen_at)
              FROM updated
-             WHERE vc_users.user_uuid = updated.user_uuid`,
+             WHERE vc_users.user_uuid = updated.user_uuid
+             RETURNING updated.user_uuid, updated.started_at, updated.last_seen_at`,
             [
                 sessionId,
                 patch.lastCameraState,
@@ -199,6 +204,11 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
                 patch.position?.y,
             ]
         );
+        const row = result.rows[0];
+        if (row?.last_seen_at) {
+            const dates = affectedLocalDates(row.started_at, row.last_seen_at, VC_REPORT_TIMEZONE);
+            await this.recalculateUserDates(row.user_uuid, dates, VC_REPORT_TIMEZONE);
+        }
     }
 
     public async closeSession(sessionId: string, reason: string, endedAt: Date): Promise<void> {
@@ -222,16 +232,25 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     }
 
     public async markSessionFailed(sessionId: string, reason: string, endedAt: Date): Promise<void> {
-        await this.pool.query(
+        const result = await this.pool.query(
             `UPDATE vc_attendance_sessions
              SET ended_at = $2,
                  close_reason = $3,
                  duration_seconds = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM ($2 - started_at)))::int),
                  join_status = 'failed',
                  updated_at = now()
-             WHERE session_id = $1 AND ended_at IS NULL`,
+             WHERE session_id = $1 AND ended_at IS NULL
+             RETURNING user_uuid, COALESCE(connected_at, started_at) AS started_at, ended_at`,
             [sessionId, endedAt, reason]
         );
+        const row = result.rows[0];
+        if (row) {
+            await this.recalculateUserDates(
+                row.user_uuid,
+                affectedLocalDates(row.started_at, row.ended_at, VC_REPORT_TIMEZONE),
+                VC_REPORT_TIMEZONE
+            );
+        }
     }
 
     public async getLiveSessions(): Promise<CampusAttendanceSession[]> {
@@ -411,19 +430,35 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
             const sessions = await this.loadSessionsForAggregation(userUuid, start, end);
             const rows = aggregateDailyAttendance(sessions, timezone).filter((row) => row.date === date);
             const row = rows[0];
+            const gatewayRows = aggregateGatewayAttendance(sessions, timezone).filter(
+                (attendance) => attendance.attendanceDate === date
+            );
+            const client = await this.pool.connect();
 
-            await this.pool.query("BEGIN");
             try {
-                await this.pool.query(
+                await client.query("BEGIN");
+                await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [
+                    userUuid,
+                    `${date}:${timezone}`,
+                ]);
+                const correctionRows = await this.gatewayAttendanceCorrections(
+                    userUuid,
+                    date,
+                    timezone,
+                    gatewayRows,
+                    client
+                );
+                await client.query(
                     "DELETE FROM vc_attendance_user_daily_dimensions WHERE user_uuid = $1 AND attendance_date = $2 AND timezone = $3",
                     [userUuid, date, timezone]
                 );
                 if (!row) {
-                    await this.pool.query(
+                    await client.query(
                         "DELETE FROM vc_attendance_user_daily WHERE user_uuid = $1 AND attendance_date = $2 AND timezone = $3",
                         [userUuid, date, timezone]
                     );
-                    await this.pool.query("COMMIT");
+                    await this.enqueueGatewayAttendance(correctionRows, client);
+                    await client.query("COMMIT");
                     continue;
                 }
 
@@ -438,7 +473,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
                         .map((session) => session.cursusSessionId)
                 ).size;
 
-                await this.pool.query(
+                await client.query(
                     `INSERT INTO vc_attendance_user_daily
                         (attendance_date, timezone, user_uuid, username, email, display_name, first_connected_at,
                          last_disconnected_at, unique_connected_seconds, session_count, map_count,
@@ -470,12 +505,153 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
                         cursusSessionCount,
                     ]
                 );
-                await this.upsertDailyDimensionRows(userUuid, date, timezone, sessions);
-                await this.pool.query("COMMIT");
+                await this.upsertDailyDimensionRows(userUuid, date, timezone, sessions, client);
+                await this.enqueueGatewayAttendance([...gatewayRows, ...correctionRows], client);
+                await client.query("COMMIT");
             } catch (error) {
-                await this.pool.query("ROLLBACK");
+                await client.query("ROLLBACK");
                 throw error;
+            } finally {
+                client.release();
             }
+        }
+    }
+
+    public async enqueueGatewayAttendance(records: GatewayAttendanceDailyRecord[], client?: PoolClient): Promise<void> {
+        const queryable = client ?? this.pool;
+        for (const record of records) {
+            const integrationKey = [
+                record.username.trim().toLowerCase(),
+                record.cursusSessionId,
+                record.attendanceDate,
+                record.timezone,
+            ].join(":");
+            await queryable.query(
+                `INSERT INTO vc_gateway_attendance_outbox
+                    (integration_key, payload, status, attempts, next_attempt_at, locked_at,
+                     delivered_at, last_error, created_at, updated_at)
+                 VALUES ($1, $2::jsonb, 'pending', 0, now(), NULL, NULL, NULL, now(), now())
+                 ON CONFLICT (integration_key) DO UPDATE SET
+                    payload = EXCLUDED.payload,
+                    status = 'pending',
+                    attempts = 0,
+                    next_attempt_at = now(),
+                    locked_at = NULL,
+                    delivered_at = NULL,
+                    last_error = NULL,
+                    updated_at = now()
+                 WHERE (EXCLUDED.payload->>'source_updated_at')::timestamptz >=
+                       (vc_gateway_attendance_outbox.payload->>'source_updated_at')::timestamptz`,
+                [integrationKey, JSON.stringify(gatewayRecordToPayload(record))]
+            );
+        }
+    }
+
+    private async gatewayAttendanceCorrections(
+        userUuid: string,
+        date: string,
+        timezone: string,
+        current: GatewayAttendanceDailyRecord[],
+        client: PoolClient
+    ): Promise<GatewayAttendanceDailyRecord[]> {
+        const previous = await client.query(
+            `SELECT payload
+               FROM vc_gateway_attendance_outbox
+              WHERE payload->>'oauth_user_id' = $1
+                AND payload->>'attendance_date' = $2
+                AND payload->>'timezone' = $3`,
+            [userUuid, date, timezone]
+        );
+        const currentKeys = new Set(
+            current.map((record) =>
+                [
+                    record.username.trim().toLowerCase(),
+                    record.cursusSessionId,
+                    record.attendanceDate,
+                    record.timezone,
+                ].join(":")
+            )
+        );
+        return previous.rows
+            .map((row) => payloadToGatewayRecord(row.payload))
+            .filter((record) => {
+                const key = [
+                    record.username.trim().toLowerCase(),
+                    record.cursusSessionId,
+                    record.attendanceDate,
+                    record.timezone,
+                ].join(":");
+                return !currentKeys.has(key) && record.uniqueConnectedSeconds > 0;
+            })
+            .map((record) => ({
+                ...record,
+                campusMapIds: [],
+                uniqueConnectedSeconds: 0,
+                sessionCount: 0,
+                firstConnectedAt: undefined,
+                lastDisconnectedAt: undefined,
+                sourceUpdatedAt: new Date(),
+            }));
+    }
+
+    public async claimGatewayAttendance(limit: number, now: Date): Promise<GatewayAttendanceOutboxItem[]> {
+        const result = await this.pool.query(
+            `WITH candidates AS (
+                SELECT id
+                  FROM vc_gateway_attendance_outbox
+                 WHERE (status = 'pending' AND next_attempt_at <= $1)
+                    OR (status = 'processing' AND locked_at <= $1 - interval '5 minutes')
+                 ORDER BY next_attempt_at ASC, id ASC
+                 LIMIT $2
+                 FOR UPDATE SKIP LOCKED
+             )
+             UPDATE vc_gateway_attendance_outbox outbox
+                SET status = 'processing',
+                    attempts = outbox.attempts + 1,
+                    locked_at = $1,
+                    updated_at = now()
+               FROM candidates
+              WHERE outbox.id = candidates.id
+          RETURNING outbox.id, outbox.payload, outbox.attempts`,
+            [now, limit]
+        );
+        return result.rows.map((row) => ({
+            id: Number(row.id),
+            record: payloadToGatewayRecord(row.payload),
+            attempts: Number(row.attempts),
+        }));
+    }
+
+    public async markGatewayAttendanceDelivered(
+        items: GatewayAttendanceOutboxItem[],
+        deliveredAt: Date
+    ): Promise<void> {
+        for (const item of items) {
+            await this.pool.query(
+                `UPDATE vc_gateway_attendance_outbox
+                    SET status = 'delivered', delivered_at = $2, locked_at = NULL, last_error = NULL, updated_at = now()
+                  WHERE id = $1
+                    AND payload->>'source_updated_at' = $3`,
+                [item.id, deliveredAt, item.record.sourceUpdatedAt.toISOString()]
+            );
+        }
+    }
+
+    public async markGatewayAttendanceFailed(
+        items: GatewayAttendanceOutboxItem[],
+        error: string,
+        retryAt: Date
+    ): Promise<void> {
+        for (const item of items) {
+            await this.pool.query(
+                `UPDATE vc_gateway_attendance_outbox
+                    SET status = CASE WHEN attempts >= 10 THEN 'dead_letter' ELSE 'pending' END,
+                        next_attempt_at = $2, locked_at = NULL,
+                        last_error = left($3, 2000), updated_at = now()
+                  WHERE id = $1
+                    AND payload->>'source_updated_at' = $4`,
+                [item.id, retryAt, error, item.record.sourceUpdatedAt.toISOString()]
+            );
         }
     }
 
@@ -1350,7 +1526,8 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         userUuid: string,
         date: string,
         timezone: string,
-        sessions: CampusAttendanceSession[]
+        sessions: CampusAttendanceSession[],
+        client: PoolClient
     ): Promise<void> {
         const dimensions = new Map<string, CampusAttendanceSession[]>();
         for (const session of sessions) {
@@ -1369,7 +1546,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
                 continue;
             }
             const dimension = dimensionSessions[0];
-            await this.pool.query(
+            await client.query(
                 `INSERT INTO vc_attendance_user_daily_dimensions
                     (attendance_date, timezone, user_uuid, campus_map_id, map_slug, map_name, cursus_id, cursus_name,
                      cursus_session_id, cursus_session_name, unique_connected_seconds, session_count,
@@ -2252,6 +2429,91 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
             await this.recalculateUserDates(userUuid, Array.from(dates), VC_REPORT_TIMEZONE);
         }
     }
+
+    private async backfillGatewayAttendanceOutboxIfNeeded(): Promise<void> {
+        const client = await this.pool.connect();
+        try {
+            await client.query("SELECT pg_advisory_lock(hashtext('vc_gateway_attendance_backfill_v1'))");
+            const completed = await client.query(
+                "SELECT 1 FROM vc_gateway_attendance_sync_state WHERE key = 'gateway-attendance-v1-backfill-complete'"
+            );
+            if (completed.rowCount) return;
+
+            const sessions = await client.query(
+                `SELECT user_uuid, COALESCE(connected_at, started_at) AS started, ended_at
+                   FROM vc_attendance_sessions
+                  WHERE ended_at IS NOT NULL
+                    AND join_status IN ('connected', 'closed', 'expired')
+                    AND cursus_id IS NOT NULL
+                    AND cursus_session_id IS NOT NULL
+                    AND username IS NOT NULL
+                    AND trim(username) <> ''`
+            );
+            const affected = new Map<string, Set<string>>();
+            for (const row of sessions.rows) {
+                const dates = affectedLocalDates(row.started, row.ended_at, VC_REPORT_TIMEZONE);
+                const userDates = affected.get(row.user_uuid) ?? new Set<string>();
+                dates.forEach((date) => userDates.add(date));
+                affected.set(row.user_uuid, userDates);
+            }
+            for (const [userUuid, dates] of affected.entries()) {
+                await this.recalculateUserDates(userUuid, Array.from(dates), VC_REPORT_TIMEZONE);
+            }
+            await client.query(
+                `INSERT INTO vc_gateway_attendance_sync_state (key, value, updated_at)
+                 VALUES ('gateway-attendance-v1-backfill-complete', $1::jsonb, now())
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+                [
+                    JSON.stringify({
+                        completedAt: new Date().toISOString(),
+                        users: affected.size,
+                        sessions: sessions.rowCount,
+                    }),
+                ]
+            );
+        } finally {
+            await client.query("SELECT pg_advisory_unlock(hashtext('vc_gateway_attendance_backfill_v1'))");
+            client.release();
+        }
+    }
+}
+
+function gatewayRecordToPayload(record: GatewayAttendanceDailyRecord): Record<string, unknown> {
+    return {
+        username: record.username,
+        oauth_user_id: record.oauthUserId,
+        cursus_id: record.cursusId,
+        cursus_session_id: record.cursusSessionId,
+        campus_map_ids: record.campusMapIds,
+        attendance_date: record.attendanceDate,
+        timezone: record.timezone,
+        unique_connected_seconds: record.uniqueConnectedSeconds,
+        session_count: record.sessionCount,
+        first_connected_at: record.firstConnectedAt?.toISOString() ?? null,
+        last_disconnected_at: record.lastDisconnectedAt?.toISOString() ?? null,
+        calculation_version: record.calculationVersion,
+        source_updated_at: record.sourceUpdatedAt.toISOString(),
+    };
+}
+
+function payloadToGatewayRecord(payload: Record<string, unknown>): GatewayAttendanceDailyRecord {
+    return {
+        username: String(payload.username),
+        oauthUserId: String(payload.oauth_user_id),
+        cursusId: Number(payload.cursus_id),
+        cursusSessionId: Number(payload.cursus_session_id),
+        campusMapIds: Array.isArray(payload.campus_map_ids) ? payload.campus_map_ids.map(Number) : [],
+        attendanceDate: String(payload.attendance_date),
+        timezone: String(payload.timezone),
+        uniqueConnectedSeconds: Number(payload.unique_connected_seconds),
+        sessionCount: Number(payload.session_count),
+        firstConnectedAt:
+            typeof payload.first_connected_at === "string" ? new Date(payload.first_connected_at) : undefined,
+        lastDisconnectedAt:
+            typeof payload.last_disconnected_at === "string" ? new Date(payload.last_disconnected_at) : undefined,
+        calculationVersion: String(payload.calculation_version),
+        sourceUpdatedAt: new Date(typeof payload.source_updated_at === "string" ? payload.source_updated_at : ""),
+    };
 }
 
 function nextDate(date: string): string {

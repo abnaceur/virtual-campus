@@ -147,6 +147,13 @@ Environment variables for the Play service (frontend and pusher).
 | `VC_STAFF_BADGE_TEXT` | No | Staff badge text color. |
 | `VC_REPORT_TIMEZONE` | No | 1122 report timezone. |
 | `ATTENDANCE_SESSION_STALE_AFTER_SECONDS` | No | Seconds after the last attendance heartbeat before an active session is expired. |
+| `VC_GATEWAY_ATTENDANCE_ENABLED` | No | Deliver calculated attendance records to the P2P Gateway. |
+| `VC_GATEWAY_BASE_URL` | No | P2P Gateway API base URL including the `/v1` prefix. |
+| `VC_GATEWAY_TOKEN_URL` | No | P2P Gateway OAuth token endpoint. |
+| `VC_GATEWAY_ATTENDANCE_CLIENT_ID` | No | Dedicated attendance service-client ID with only `virtual-campus.attendance.write`. |
+| `VC_GATEWAY_ATTENDANCE_CLIENT_SECRET` | No | Secret for the dedicated attendance service client. |
+| `VC_GATEWAY_ATTENDANCE_SCOPE` | No | Attendance delivery scope; defaults to `virtual-campus.attendance.write`. |
+| `VC_GATEWAY_ATTENDANCE_SYNC_INTERVAL_MS` | No | Interval between attendance outbox delivery attempts. |
 
 ## Back Service
 

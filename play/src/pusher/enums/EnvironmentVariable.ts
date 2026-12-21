@@ -194,6 +194,20 @@ export const VC_STAFF_BADGE_BACKGROUND: string = env.VC_STAFF_BADGE_BACKGROUND;
 export const VC_STAFF_BADGE_TEXT: string = env.VC_STAFF_BADGE_TEXT;
 export const VC_REPORT_TIMEZONE: string = env.VC_REPORT_TIMEZONE;
 export const ATTENDANCE_SESSION_STALE_AFTER_SECONDS: number = env.ATTENDANCE_SESSION_STALE_AFTER_SECONDS;
+export const VC_GATEWAY_ATTENDANCE_ENABLED: boolean = env.VC_GATEWAY_ATTENDANCE_ENABLED;
+export const VC_GATEWAY_BASE_URL: string | undefined = env.VC_GATEWAY_BASE_URL;
+export const VC_GATEWAY_TOKEN_URL: string | undefined = env.VC_GATEWAY_TOKEN_URL;
+export const VC_GATEWAY_CLIENT_ID: string | undefined = env.VC_GATEWAY_CLIENT_ID;
+export const VC_GATEWAY_CLIENT_SECRET: string | undefined = env.VC_GATEWAY_CLIENT_SECRET;
+export const VC_GATEWAY_ATTENDANCE_CLIENT_ID: string | undefined =
+    env.VC_GATEWAY_ATTENDANCE_CLIENT_ID ?? env.VC_GATEWAY_CLIENT_ID;
+export const VC_GATEWAY_ATTENDANCE_CLIENT_SECRET: string | undefined =
+    env.VC_GATEWAY_ATTENDANCE_CLIENT_SECRET ?? env.VC_GATEWAY_CLIENT_SECRET;
+export const VC_GATEWAY_TOKEN_AUTH_METHOD: "client_secret_post" | "client_secret_basic" =
+    env.VC_GATEWAY_TOKEN_AUTH_METHOD;
+export const VC_GATEWAY_ATTENDANCE_SCOPE: string = env.VC_GATEWAY_ATTENDANCE_SCOPE;
+export const VC_GATEWAY_ATTENDANCE_BATCH_SIZE: number = env.VC_GATEWAY_ATTENDANCE_BATCH_SIZE;
+export const VC_GATEWAY_ATTENDANCE_SYNC_INTERVAL_MS: number = env.VC_GATEWAY_ATTENDANCE_SYNC_INTERVAL_MS;
 
 // Front container:
 export const FRONT_ENVIRONMENT_VARIABLES: FrontConfigurationInterface = {

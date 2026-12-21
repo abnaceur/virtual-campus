@@ -20,6 +20,8 @@ import type {
     LearnerRiskSnapshot,
     UserDailyInteractionReport,
     AssignedLearnerRosterEntry,
+    GatewayAttendanceDailyRecord,
+    GatewayAttendanceOutboxItem,
 } from "./AnalyticsTypes";
 
 export type CampusUserFilter = {
@@ -115,6 +117,10 @@ export interface AnalyticsRepository {
     getAttendanceByCursusSession(filter: CampusAttendanceFilter): Promise<CursusSessionAttendanceSummary[]>;
     recalculateUserDates(userUuid: string, dates: string[], timezone: string): Promise<void>;
     finalizeStaleSessions(now: Date): Promise<number>;
+    enqueueGatewayAttendance(records: GatewayAttendanceDailyRecord[]): Promise<void>;
+    claimGatewayAttendance(limit: number, now: Date): Promise<GatewayAttendanceOutboxItem[]>;
+    markGatewayAttendanceDelivered(items: GatewayAttendanceOutboxItem[], deliveredAt: Date): Promise<void>;
+    markGatewayAttendanceFailed(items: GatewayAttendanceOutboxItem[], error: string, retryAt: Date): Promise<void>;
     assignTag(tag: CampusUserTag): Promise<void>;
     revokeTag(userUuid: string, tag: string, revokedBy?: string): Promise<void>;
     getActiveTags(userUuid: string): Promise<string[]>;

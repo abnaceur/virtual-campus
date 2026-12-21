@@ -20,6 +20,8 @@ import type {
     LearnerRiskSnapshot,
     AssignedLearnerRosterEntry,
     UserDailyInteractionReport,
+    GatewayAttendanceDailyRecord,
+    GatewayAttendanceOutboxItem,
 } from "../../analytics/AnalyticsTypes";
 import type {
     AnalyticsRepository,
@@ -30,6 +32,8 @@ import type {
 import {
     addLocalDays,
     aggregateDailyAttendance,
+    aggregateGatewayAttendance,
+    affectedLocalDates,
     localDateStartUtc,
     localDateString,
     mergeIntervals,
@@ -37,6 +41,8 @@ import {
 } from "../../analytics/AttendanceAggregation";
 import { PREDEFINED_1122_TAGS } from "../../tags/TagDefinitions";
 import { normalizeInteractionUsername } from "../../analytics/InteractionTypes";
+
+const IN_MEMORY_REPORT_TIMEZONE = process.env.VC_REPORT_TIMEZONE || "Asia/Dubai";
 
 export class InMemoryAnalyticsRepository implements AnalyticsRepository {
     private readonly users = new Map<string, CampusKnownUser>();
@@ -50,6 +56,12 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
     private readonly dashboardSettings = new Map<string, DashboardSetting>();
     private readonly interventions = new Map<string, LearnerIntervention>();
     private readonly assignedLearners = new Map<string, AssignedLearnerRosterEntry>();
+    private readonly gatewayAttendanceOutbox = new Map<
+        string,
+        { id: number; record: GatewayAttendanceDailyRecord; attempts: number; nextAttemptAt: Date; processing: boolean }
+    >();
+    private readonly gatewayAttendanceSnapshot = new Map<string, GatewayAttendanceDailyRecord>();
+    private gatewayAttendanceSequence = 1;
     private readonly tagDefinitions = new Map<
         string,
         Omit<CampusTagDefinition, "usageCount" | "assignedUsersCount" | "onlineUsersCount">
@@ -86,19 +98,29 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
         return Promise.resolve();
     }
 
-    public heartbeatSession(sessionId: string, patch: Partial<CampusAttendanceSession>): Promise<void> {
+    public async heartbeatSession(sessionId: string, patch: Partial<CampusAttendanceSession>): Promise<void> {
         const session = this.sessions.get(sessionId);
         if (!session) {
-            return Promise.resolve();
+            return;
         }
         Object.assign(session, patch, { lastSeenAt: patch.lastSeenAt ?? new Date() });
-        return Promise.resolve();
+        if (session.joinStatus === "connected") {
+            await this.recalculateUserDates(
+                session.userUuid,
+                affectedLocalDates(
+                    session.connectedAt ?? session.startedAt,
+                    session.lastSeenAt,
+                    IN_MEMORY_REPORT_TIMEZONE
+                ),
+                IN_MEMORY_REPORT_TIMEZONE
+            );
+        }
     }
 
-    public closeSession(sessionId: string, reason: string, endedAt: Date): Promise<void> {
+    public async closeSession(sessionId: string, reason: string, endedAt: Date): Promise<void> {
         const session = this.sessions.get(sessionId);
         if (!session || session.endedAt) {
-            return Promise.resolve();
+            return;
         }
         session.endedAt = endedAt;
         session.closeReason = reason;
@@ -108,7 +130,7 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
         );
         session.joinStatus = "closed";
         session.lastSeenAt = endedAt;
-        return this.upsertUser({
+        await this.upsertUser({
             userUuid: session.userUuid,
             username: session.username,
             email: session.email,
@@ -121,19 +143,28 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
             lastUserAgentHash: session.userAgentHash,
             source: "pusher",
         });
+        await this.recalculateUserDates(
+            session.userUuid,
+            affectedLocalDates(session.connectedAt ?? session.startedAt, endedAt, IN_MEMORY_REPORT_TIMEZONE),
+            IN_MEMORY_REPORT_TIMEZONE
+        );
     }
 
-    public markSessionFailed(sessionId: string, reason: string, endedAt: Date): Promise<void> {
+    public async markSessionFailed(sessionId: string, reason: string, endedAt: Date): Promise<void> {
         const session = this.sessions.get(sessionId);
         if (!session || session.endedAt) {
-            return Promise.resolve();
+            return;
         }
         session.endedAt = endedAt;
         session.closeReason = reason;
         session.durationSeconds = 0;
         session.joinStatus = "failed";
         session.lastSeenAt = endedAt;
-        return Promise.resolve();
+        await this.recalculateUserDates(
+            session.userUuid,
+            affectedLocalDates(session.connectedAt ?? session.startedAt, endedAt, IN_MEMORY_REPORT_TIMEZONE),
+            IN_MEMORY_REPORT_TIMEZONE
+        );
     }
 
     public getLiveSessions(): Promise<CampusAttendanceSession[]> {
@@ -185,7 +216,93 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
         }
     }
 
-    public recalculateUserDates(_userUuid: string, _dates: string[], _timezone: string): Promise<void> {
+    public recalculateUserDates(userUuid: string, dates: string[], timezone: string): Promise<void> {
+        const requestedDates = new Set(dates);
+        const rows = aggregateGatewayAttendance(
+            Array.from(this.sessions.values()).filter((session) => session.userUuid === userUuid),
+            timezone
+        ).filter((row) => requestedDates.has(row.attendanceDate));
+        const currentKeys = new Set(rows.map((row) => this.gatewayAttendanceKey(row)));
+        const corrections = Array.from(this.gatewayAttendanceSnapshot.values())
+            .filter(
+                (record) =>
+                    record.oauthUserId === userUuid &&
+                    record.timezone === timezone &&
+                    requestedDates.has(record.attendanceDate) &&
+                    !currentKeys.has(this.gatewayAttendanceKey(record)) &&
+                    record.uniqueConnectedSeconds > 0
+            )
+            .map((record) => ({
+                ...record,
+                campusMapIds: [],
+                uniqueConnectedSeconds: 0,
+                sessionCount: 0,
+                firstConnectedAt: undefined,
+                lastDisconnectedAt: undefined,
+                sourceUpdatedAt: new Date(),
+            }));
+        return this.enqueueGatewayAttendance([...rows, ...corrections]);
+    }
+
+    public enqueueGatewayAttendance(records: GatewayAttendanceDailyRecord[]): Promise<void> {
+        for (const record of records) {
+            const key = this.gatewayAttendanceKey(record);
+            const existing = this.gatewayAttendanceOutbox.get(key);
+            this.gatewayAttendanceSnapshot.set(key, record);
+            this.gatewayAttendanceOutbox.set(key, {
+                id: existing?.id ?? this.gatewayAttendanceSequence++,
+                record,
+                attempts: 0,
+                nextAttemptAt: new Date(),
+                processing: false,
+            });
+        }
+        return Promise.resolve();
+    }
+
+    private gatewayAttendanceKey(record: GatewayAttendanceDailyRecord): string {
+        return `${record.username.trim().toLowerCase()}:${record.cursusSessionId}:${record.attendanceDate}:${
+            record.timezone
+        }`;
+    }
+
+    public claimGatewayAttendance(limit: number, now: Date): Promise<GatewayAttendanceOutboxItem[]> {
+        const items = Array.from(this.gatewayAttendanceOutbox.values())
+            .filter((item) => !item.processing && item.nextAttemptAt <= now)
+            .sort((a, b) => a.id - b.id)
+            .slice(0, limit);
+        for (const item of items) {
+            item.processing = true;
+            item.attempts += 1;
+        }
+        return Promise.resolve(items.map((item) => ({ id: item.id, record: item.record, attempts: item.attempts })));
+    }
+
+    public markGatewayAttendanceDelivered(items: GatewayAttendanceOutboxItem[], _deliveredAt: Date): Promise<void> {
+        const delivered = new Map(items.map((item) => [item.id, item.record.sourceUpdatedAt.toISOString()]));
+        for (const [key, item] of this.gatewayAttendanceOutbox.entries()) {
+            if (delivered.get(item.id) === item.record.sourceUpdatedAt.toISOString()) {
+                this.gatewayAttendanceOutbox.delete(key);
+            }
+        }
+        return Promise.resolve();
+    }
+
+    public markGatewayAttendanceFailed(
+        items: GatewayAttendanceOutboxItem[],
+        _error: string,
+        retryAt: Date
+    ): Promise<void> {
+        const failed = new Map(items.map((item) => [item.id, item.record.sourceUpdatedAt.toISOString()]));
+        for (const item of this.gatewayAttendanceOutbox.values()) {
+            if (failed.get(item.id) !== item.record.sourceUpdatedAt.toISOString()) continue;
+            if (item.attempts >= 10) {
+                item.processing = true;
+                continue;
+            }
+            item.processing = false;
+            item.nextAttemptAt = retryAt;
+        }
         return Promise.resolve();
     }
 
@@ -451,8 +568,9 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
         return this.dimensionSummary(filter, "cursus") as Promise<CursusSessionAttendanceSummary[]>;
     }
 
-    public finalizeStaleSessions(now: Date): Promise<number> {
+    public async finalizeStaleSessions(now: Date): Promise<number> {
         let count = 0;
+        const affected = new Map<string, Set<string>>();
         for (const session of this.sessions.values()) {
             if (session.endedAt || !session.lastHeartbeatAt) continue;
             const staleEnd = new Date(session.lastHeartbeatAt.getTime() + 180_000);
@@ -468,10 +586,21 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
                 );
                 session.joinStatus = "expired";
                 session.lastSeenAt = session.lastHeartbeatAt;
+                const dates = affectedLocalDates(
+                    session.connectedAt ?? session.startedAt,
+                    session.lastHeartbeatAt,
+                    IN_MEMORY_REPORT_TIMEZONE
+                );
+                const userDates = affected.get(session.userUuid) ?? new Set<string>();
+                dates.forEach((date) => userDates.add(date));
+                affected.set(session.userUuid, userDates);
                 count += 1;
             }
         }
-        return Promise.resolve(count);
+        for (const [userUuid, dates] of affected.entries()) {
+            await this.recalculateUserDates(userUuid, Array.from(dates), IN_MEMORY_REPORT_TIMEZONE);
+        }
+        return count;
     }
 
     public assignTag(tag: CampusUserTag): Promise<void> {

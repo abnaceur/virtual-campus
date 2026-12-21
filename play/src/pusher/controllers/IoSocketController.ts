@@ -34,6 +34,7 @@ import { ClientNotPartOfSpaceError, UserAlreadyAddedInSpaceError } from "../mode
 import { attendanceSessionService } from "../1122/analytics/AttendanceSessionService";
 import { interactionCaptureService } from "../1122/analytics/InteractionCaptureService";
 import { userTagService } from "../1122/tags/UserTagService";
+import { readForwardedOAuthIdentity } from "../1122/auth/ForwardedOAuthIdentity";
 
 const debug = Debug("pusher:requests");
 
@@ -299,6 +300,11 @@ export class IoSocketController {
                     const gatewayIdentity = process.env.GATEWAY_AUTH_ENABLED === "true"
                         ? gatewayIdentityFromHeaders((name) => req.getHeader(name))
                         : undefined;
+                    // Use forwarded course metadata only on the authenticated Gateway route.
+                    // The token identity check below remains authoritative for the user.
+                    const forwardedOAuthIdentity = gatewayIdentity
+                        ? readForwardedOAuthIdentity((name) => req.getHeader(name))
+                        : undefined;
 
                     const {
                         roomId,
@@ -544,9 +550,10 @@ export class IoSocketController {
                             campusMapId: attendanceContext.campusMapId,
                             mapSlug: attendanceContext.mapSlug,
                             mapName: attendanceContext.mapName,
-                            cursusId: attendanceContext.cursusId,
+                            cursusId: forwardedOAuthIdentity?.cursusId ?? attendanceContext.cursusId,
                             cursusName: attendanceContext.cursusName,
-                            cursusSessionId: attendanceContext.cursusSessionId,
+                            cursusSessionId:
+                                forwardedOAuthIdentity?.cursusSessionId ?? attendanceContext.cursusSessionId,
                             cursusSessionName: attendanceContext.cursusSessionName,
                             microphoneState,
                             cameraState,

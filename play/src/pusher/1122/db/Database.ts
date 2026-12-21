@@ -1,11 +1,13 @@
 import { VC_ANALYTICS_DB_URL, VC_ANALYTICS_ENABLED } from "../../enums/EnvironmentVariable";
 import type { AnalyticsRepository } from "../analytics/AnalyticsRepository";
+import { GatewayAttendanceSyncService } from "../analytics/GatewayAttendanceSyncService";
 import { InMemoryAnalyticsRepository } from "./repositories/InMemoryAnalyticsRepository";
 import { PostgresAnalyticsRepository } from "./repositories/PostgresAnalyticsRepository";
 
 class CampusAnalyticsDatabase {
     private repository: AnalyticsRepository = new InMemoryAnalyticsRepository();
     private staleSessionInterval: NodeJS.Timeout | undefined;
+    private readonly gatewayAttendanceSync = new GatewayAttendanceSyncService(() => this.repository);
 
     public constructor() {
         if (process.env.VC_ANALYTICS_REQUIRED === "true" && (!VC_ANALYTICS_ENABLED || !VC_ANALYTICS_DB_URL)) {
@@ -13,6 +15,7 @@ class CampusAnalyticsDatabase {
         }
         if (!VC_ANALYTICS_DB_URL) {
             this.startStaleSessionReconciler();
+            this.gatewayAttendanceSync.start();
             return;
         }
 
@@ -36,6 +39,7 @@ class CampusAnalyticsDatabase {
                     console.warn("1122 analytics: startup stale-session reconciliation failed", error);
                 });
                 this.startStaleSessionReconciler();
+                this.gatewayAttendanceSync.start();
             });
     }
 

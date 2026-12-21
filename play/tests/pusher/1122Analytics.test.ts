@@ -98,7 +98,7 @@ describe("1122 virtual campus analytics", () => {
         const data = socketData({ userUuid: "attendance-user" });
 
         const sessionId = await attendanceSessionService.startSession(data, { userAgent: "vitest" });
-        attendanceSessionService.markJoined(sessionId);
+        await attendanceSessionService.markJoined(sessionId);
         await vi.waitFor(async () => {
             const sessions = await analyticsRepository.listSessions({
                 userUuid: "attendance-user",
@@ -152,7 +152,7 @@ describe("1122 virtual campus analytics", () => {
         const data = socketData({ userUuid: "username-user", username: "trusted-git", name: "Mutable Player" });
 
         const sessionId = await attendanceSessionService.startSession(data, { userAgent: "vitest" });
-        attendanceSessionService.markJoined(sessionId);
+        await attendanceSessionService.markJoined(sessionId);
         await vi.waitFor(async () => {
             const sessions = await analyticsRepository.listSessions({
                 userUuid: "username-user",

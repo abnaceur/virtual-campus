@@ -115,6 +115,28 @@ export type CampusDailyAttendance = {
     activeMinutes: number;
 };
 
+export type GatewayAttendanceDailyRecord = {
+    username: string;
+    oauthUserId: string;
+    cursusId: number;
+    cursusSessionId: number;
+    campusMapIds: number[];
+    attendanceDate: string;
+    timezone: string;
+    uniqueConnectedSeconds: number;
+    sessionCount: number;
+    firstConnectedAt?: Date;
+    lastDisconnectedAt?: Date;
+    calculationVersion: string;
+    sourceUpdatedAt: Date;
+};
+
+export type GatewayAttendanceOutboxItem = {
+    id: number;
+    record: GatewayAttendanceDailyRecord;
+    attempts: number;
+};
+
 export type UserAttendanceSummary = {
     userUuid: string;
     username: string;

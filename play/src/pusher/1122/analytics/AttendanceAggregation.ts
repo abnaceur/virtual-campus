@@ -1,4 +1,4 @@
-import type { CampusAttendanceSession, CampusDailyAttendance } from "./AnalyticsTypes";
+import type { CampusAttendanceSession, CampusDailyAttendance, GatewayAttendanceDailyRecord } from "./AnalyticsTypes";
 
 export type AttendanceInterval = {
     start: Date;
@@ -138,7 +138,7 @@ export function aggregateDailyAttendance(
                 sessionsCount: sessionsForDay.length,
                 mapCount: new Set(
                     sessionsForDay
-                        .filter((session) => session.campusMapId !== undefined)
+                        .filter((session) => isPositiveInteger(session.campusMapId))
                         .map((session) => session.campusMapId)
                 ).size,
                 cursusSessionCount: new Set(
@@ -156,6 +156,104 @@ export function aggregateDailyAttendance(
             (a, b) =>
                 b.date.localeCompare(a.date) || (a.username ?? a.displayName).localeCompare(b.username ?? b.displayName)
         );
+}
+
+export function aggregateGatewayAttendance(
+    sessions: CampusAttendanceSession[],
+    timezone: string,
+    now: Date = new Date(),
+    staleGraceSeconds = 180
+): GatewayAttendanceDailyRecord[] {
+    const grouped = new Map<
+        string,
+        {
+            sessions: CampusAttendanceSession[];
+            intervals: Array<{ start: Date; end: Date }>;
+            date: string;
+            username: string;
+            cursusId: number;
+            cursusSessionId: number;
+        }
+    >();
+
+    for (const session of sessions) {
+        const cursusId = Number(session.cursusId);
+        const cursusSessionId = Number(session.cursusSessionId);
+        if (
+            (session.joinStatus !== "connected" &&
+                session.joinStatus !== "closed" &&
+                session.joinStatus !== "expired") ||
+            !session.username?.trim() ||
+            !Number.isInteger(cursusId) ||
+            cursusId < 1 ||
+            !Number.isInteger(cursusSessionId) ||
+            cursusSessionId < 1
+        ) {
+            continue;
+        }
+        const start =
+            session.connectedAt ??
+            (session.joinStatus === "closed" || session.joinStatus === "expired" ? session.startedAt : undefined);
+        if (!start) continue;
+        const heartbeatEnd = session.lastHeartbeatAt
+            ? new Date(session.lastHeartbeatAt.getTime() + staleGraceSeconds * 1000)
+            : undefined;
+        const end = session.endedAt ?? (heartbeatEnd && heartbeatEnd < now ? heartbeatEnd : now);
+        if (end <= start) continue;
+
+        const canonicalUsername = session.username.trim().toLowerCase();
+        for (const part of splitIntervalByLocalDate(start, end, timezone)) {
+            const key = JSON.stringify([part.date, canonicalUsername, cursusSessionId]);
+            const bucket = grouped.get(key) ?? {
+                sessions: [],
+                intervals: [],
+                date: part.date,
+                username: session.username.trim(),
+                cursusId,
+                cursusSessionId,
+            };
+            bucket.sessions.push(session);
+            bucket.intervals.push({ start: part.start, end: part.end });
+            grouped.set(key, bucket);
+        }
+    }
+
+    return Array.from(grouped.values())
+        .map((bucket) => {
+            const merged = mergeIntervals(bucket.intervals);
+            const sessionsForDay = uniqueSessions(bucket.sessions);
+            const identity = sessionsForDay.slice().sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())[0];
+            return {
+                username: identity.username.trim(),
+                oauthUserId: identity.userUuid,
+                cursusId: bucket.cursusId,
+                cursusSessionId: bucket.cursusSessionId,
+                campusMapIds: Array.from(
+                    new Set(sessionsForDay.map((session) => session.campusMapId).filter(isPositiveInteger))
+                ).sort((a, b) => a - b),
+                attendanceDate: bucket.date,
+                timezone,
+                uniqueConnectedSeconds: merged.reduce(
+                    (total, interval) => total + Math.floor((interval.end.getTime() - interval.start.getTime()) / 1000),
+                    0
+                ),
+                sessionCount: sessionsForDay.length,
+                firstConnectedAt: merged[0]?.start,
+                lastDisconnectedAt: merged[merged.length - 1]?.end,
+                calculationVersion: "v1",
+                sourceUpdatedAt: now,
+            };
+        })
+        .sort(
+            (a, b) =>
+                a.attendanceDate.localeCompare(b.attendanceDate) ||
+                a.username.localeCompare(b.username) ||
+                a.cursusSessionId - b.cursusSessionId
+        );
+}
+
+function isPositiveInteger(value: unknown): value is number {
+    return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
 export function affectedLocalDates(start: Date, end: Date, timezone: string): string[] {
