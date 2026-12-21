@@ -1,8 +1,24 @@
+# 1122 Virtual Campus
+
+A walkable online campus where moving closer to someone starts a conversation.
+
+<p align="center">
+  <img src="docs/portfolio/campus.webp" width="552" alt="A blue and white school with trees, students and an orange flag.">
+</p>
+
+Walk across the campus map and approach another avatar to start a conversation. A dedicated meeting room makes the transition from a quick question to a longer session.
+
+This campus builds on WorkAdventure. The 1122 additions include [campus tags](#1122-virtual-campus-tags-management) and a [local Jitsi service](#local-jitsi-service). The upstream guide and credits follow.
+
+`WorkAdventure` · `TypeScript` · `Jitsi` · `Redis`
+
+[Watch the demo · 0:21](video/1122-campus-reel.mp4) · [Development setup](#setting-up-a-development-environment)
+
 ![](https://github.com/thecodingmachine/workadventure/workflows/Continuous%20Integration/badge.svg) [![Discord](https://img.shields.io/discord/821338762134290432?label=Discord)](https://discord.gg/G6Xh9ZM9aR) ![Awesome](https://awesome.re/badge.svg)
 
 ![WorkAdventure office image](README-MAP.png)
 
-# WorkAdventure
+## WorkAdventure
 
 
 WorkAdventure is a platform that allows you to design **fully customizable collaborative virtual worlds** (metaverse). 
