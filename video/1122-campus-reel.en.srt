@@ -1,0 +1,39 @@
+1
+00:00:00,100 --> 00:00:02,270
+Welcome to 1122!
+
+2
+00:00:02,270 --> 00:00:03,550
+Your campus.
+
+3
+00:00:03,550 --> 00:00:04,820
+Your community.
+
+4
+00:00:04,820 --> 00:00:06,600
+Walk in, meet other learners,
+
+5
+00:00:06,600 --> 00:00:08,880
+and start a conversation.
+
+6
+00:00:08,880 --> 00:00:10,800
+Share ideas, work on projects,
+
+7
+00:00:10,800 --> 00:00:13,570
+and learn together, wherever you are.
+
+8
+00:00:13,570 --> 00:00:16,700
+This is the 1122 virtual campus.
+
+9
+00:00:16,700 --> 00:00:18,100
+Come connect, collaborate,
+
+10
+00:00:18,100 --> 00:00:20,650
+and grow with us!
