@@ -35,3 +35,16 @@ contrib/docker/letsencrypt/
 *.age
 contrib/docker/oauth-gateway/.env.*
 __pycache__/
+
+# Local identity provider state, TLS certificates and developer secrets
+.env.dev
+.env.development
+.env.production
+.env.save
+acme.json
+*.key
+*.p12
+*.pfx
+*.pem
+!.env.*.template
+!.env.template
